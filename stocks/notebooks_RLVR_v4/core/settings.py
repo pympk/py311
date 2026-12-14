@@ -1,8 +1,13 @@
+from __future__ import annotations
+
 import os
 import re
+import numpy as np
+
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
+from typing import Any, Callable, Dict, Optional, Union
 
 from core.paths import OUTPUT_DIR
 
@@ -10,21 +15,25 @@ from core.paths import OUTPUT_DIR
 @dataclass
 class CacheConfig:
     """
-    [SHARED CONSTANTS] A single source of truth for the dataset slices
+    [SHARED CONSTANTS] Single source of truth for dataset slices
     and feature lookback window.
     """
 
     LOOKBACK: int = int(os.getenv("CACHE_LOOKBACK", 41))
-    START_DATE: str = os.getenv("CACHE_START_DATE", "1998-01-01")
-    END_DATE: str = os.getenv("CACHE_END_DATE", "2200-01-01")
+    START_DATE: str = os.getenv("CACHE_START_DATE", "2015-01-01")
+    END_DATE: str | None = os.getenv("CACHE_END_DATE", None)
 
     @classmethod
-    def get_filename(cls) -> str:
+    def get_filename(
+        cls, lookback: int | None = None, start_date: str | None = None
+    ) -> str:
         """Generates a standardized, descriptive parquet filename."""
         import pandas as pd
 
-        start_yr = pd.Timestamp(cls.START_DATE).strftime("%Y")
-        return f"alpha_cache_{cls.LOOKBACK}d_{start_yr}.parquet"
+        lb = lookback or cls.LOOKBACK
+        s_date = start_date or cls.START_DATE
+        start_yr = pd.Timestamp(s_date).strftime("%Y")
+        return f"alpha_cache_{lb}d_{start_yr}.parquet"
 
 
 @dataclass
@@ -57,7 +66,7 @@ def find_checkpoint_path(artifact_source: str | Path) -> Optional[Path]:
 
     checkpoint_dir = OUTPUT_DIR / "model_checkpoints"
     stem = path.stem
-    stem_clean = re.sub(r"^(?:results_|blotter_df_)", "", stem)
+    stem_clean = re.sub(r"^(?:results_|blotter_df_|blotter_continuous_)", "", stem)
 
     candidate_stems = [stem_clean]
     if not stem_clean.startswith("model_"):
@@ -78,6 +87,24 @@ def find_checkpoint_path(artifact_source: str | Path) -> Optional[Path]:
             if matches:
                 return max(matches, key=lambda p: p.stat().st_mtime)
 
+    gen_match = re.search(r"gen(\d+)", stem)
+    if gen_match and checkpoint_dir.is_dir():
+        gen_id = gen_match.group(1)
+        seed_match = re.search(r"(?:^|_)s(\d+)(?:_|$)", stem)
+        seed_pat = f"*_s{seed_match.group(1)}_*.pt" if seed_match else "*.pt"
+        wf_dirs = [
+            checkpoint_dir / f"walk_forward_gen{gen_id}",
+            checkpoint_dir / f"walk_forward_gen{gen_id}_sub_a",
+            checkpoint_dir / f"walk_forward_gen{gen_id}_sub_b",
+        ]
+        for wf_dir in wf_dirs:
+            if wf_dir.is_dir():
+                matches = list(wf_dir.glob(seed_pat))
+                if not matches and seed_match:
+                    matches = list(wf_dir.glob("*.pt"))
+                if matches:
+                    return max(matches, key=lambda p: (p.name, p.stat().st_mtime))
+
     return None
 
 
@@ -94,6 +121,36 @@ def extract_run_hyperparameters(
     metadata = metadata or {}
     filename_str = Path(artifact_source).name
     cfg_obj = cfg if cfg is not None else TradingConfig()
+
+    # Load run_metadata.json fallback if caller passed empty metadata
+    if not metadata:
+        gen_match = re.search(r"gen(\d+)", filename_str)
+        if gen_match:
+            gen_id = gen_match.group(1)
+            for meta_cand in (
+                OUTPUT_DIR
+                / "model_checkpoints"
+                / f"walk_forward_gen{gen_id}"
+                / "run_metadata.json",
+                OUTPUT_DIR / "canonical_anchors" / f"run_metadata_gen{gen_id}.json",
+            ):
+                if meta_cand.is_file():
+                    try:
+                        import json
+
+                        with open(meta_cand, "r", encoding="utf-8") as f:
+                            loaded_meta = json.load(f)
+                        if isinstance(loaded_meta, dict):
+                            metadata = loaded_meta
+                            break
+                    except Exception:
+                        pass
+
+    nested_cfg = (
+        metadata.get("trading_config", {}) if isinstance(metadata, dict) else {}
+    )
+    if isinstance(nested_cfg, dict) and nested_cfg:
+        metadata = {**nested_cfg, **metadata}
 
     # 1. Attempt loading payload['grid_params'] from PyTorch checkpoint (.pt)
     pt_path = find_checkpoint_path(artifact_source)
@@ -270,22 +327,7 @@ def extract_run_hyperparameters(
 
     params["holding_period"] = h_deduced
 
-    # 8. gamma
-    if "GAMMA" in grid_params:
-        params["gamma"] = float(grid_params["GAMMA"])
-    elif "gamma" in grid_params:
-        params["gamma"] = float(grid_params["gamma"])
-    elif "gamma" in metadata:
-        params["gamma"] = float(metadata["gamma"])
-    else:
-        g_match = re.search(r"_(?:gamma|g|Gamma)_?([0-9.]+)(?:_|$)", filename_str)
-        if g_match:
-            raw_g = float(g_match.group(1))
-            params["gamma"] = raw_g / 100.0 if raw_g > 1.0 else raw_g
-        else:
-            params["gamma"] = float(getattr(cfg_obj, "gamma", 0.90))
-
-    # 9. benchmark
+    # 8. benchmark
     if "benchmark" in payload:
         params["benchmark"] = str(payload["benchmark"])
     elif "benchmark" in grid_params:
@@ -294,6 +336,84 @@ def extract_run_hyperparameters(
         params["benchmark"] = str(metadata["benchmark"])
     else:
         params["benchmark"] = str(getattr(cfg_obj, "benchmark", "SPY"))
+
+    # 9. beta_penalty_lambda & beta_penalty_power
+    if "beta_penalty_lambda" in grid_params:
+        params["beta_penalty_lambda"] = float(grid_params["beta_penalty_lambda"])
+    elif "beta_penalty_lambda" in metadata:
+        params["beta_penalty_lambda"] = float(metadata["beta_penalty_lambda"])
+    else:
+        params["beta_penalty_lambda"] = float(
+            getattr(cfg_obj, "beta_penalty_lambda", 0.0005)
+        )
+
+    if "beta_penalty_power" in grid_params:
+        params["beta_penalty_power"] = float(grid_params["beta_penalty_power"])
+    elif "beta_penalty_power" in metadata:
+        params["beta_penalty_power"] = float(metadata["beta_penalty_power"])
+    else:
+        params["beta_penalty_power"] = float(
+            getattr(cfg_obj, "beta_penalty_power", 1.0)
+        )
+
+    # 10. beta_corridor_low
+    if "beta_corridor_low" in grid_params:
+        params["beta_corridor_low"] = float(grid_params["beta_corridor_low"])
+    elif "beta_corridor_low" in metadata:
+        params["beta_corridor_low"] = float(metadata["beta_corridor_low"])
+    else:
+        params["beta_corridor_low"] = float(getattr(cfg_obj, "beta_corridor_low", 0.90))
+
+    # 11. beta_corridor_high
+    if "beta_corridor_high" in grid_params:
+        params["beta_corridor_high"] = float(grid_params["beta_corridor_high"])
+    elif "beta_corridor_high" in metadata:
+        params["beta_corridor_high"] = float(metadata["beta_corridor_high"])
+    else:
+        params["beta_corridor_high"] = float(
+            getattr(cfg_obj, "beta_corridor_high", 1.25)
+        )
+
+    # 12. enable_structural_beta_budget
+    if "enable_structural_beta_budget" in grid_params:
+        params["enable_structural_beta_budget"] = bool(
+            grid_params["enable_structural_beta_budget"]
+        )
+    elif "enable_structural_beta_budget" in metadata:
+        params["enable_structural_beta_budget"] = bool(
+            metadata["enable_structural_beta_budget"]
+        )
+    else:
+        params["enable_structural_beta_budget"] = bool(
+            getattr(cfg_obj, "enable_structural_beta_budget", False)
+        )
+
+    # 13. rank_max_offset_percentile & rank_max_width & beta matrix params
+    for key, caster, default_val in [
+        (
+            "rank_max_offset_percentile",
+            float,
+            getattr(cfg_obj, "rank_max_offset_percentile", 1.0),
+        ),
+        ("rank_max_width", int, getattr(cfg_obj, "rank_max_width", 10)),
+        ("beta_window", int, getattr(cfg_obj, "beta_window", 41)),
+        ("beta_clip_min", float, getattr(cfg_obj, "beta_clip_min", 0.20)),
+        ("beta_clip_max", float, getattr(cfg_obj, "beta_clip_max", 5.0)),
+    ]:
+        if key in grid_params:
+            params[key] = caster(grid_params[key])
+        elif key in metadata:
+            params[key] = caster(metadata[key])
+        else:
+            params[key] = caster(default_val)
+
+    # 14. factor_beta_ortho_mode (legacy artifacts <= Gen 51 default to "none")
+    if "factor_beta_ortho_mode" in grid_params:
+        params["factor_beta_ortho_mode"] = str(grid_params["factor_beta_ortho_mode"])
+    elif "factor_beta_ortho_mode" in metadata:
+        params["factor_beta_ortho_mode"] = str(metadata["factor_beta_ortho_mode"])
+    else:
+        params["factor_beta_ortho_mode"] = "none"
 
     return params
 
@@ -304,23 +424,14 @@ class TradingConfig:
     benchmark_ticker: str = "SPY"
     calendar_ticker: str = "SPY"
 
-    # DATA SANITIZER
+    # DATA SANITIZER & SYSTEM-WIDE NaN POLICY
+    # Prices MUST remain NaN if un-traded (Pre-IPO, Halted, Delisted).
+    # NEVER fill missing prices with 0.0 (prevents div-by-zero & infinite returns).
     handle_zeros_as_nan: bool = True
     max_data_gap_ffill: int = 1
-
-    # ------------------------------------------------------------------------
-    # RULE: SYSTEM-WIDE NaN & ZERO HANDLING POLICY
-    # ------------------------------------------------------------------------
-    # 1. Prices (Open, High, Low, Close) MUST remain NaN if the asset did not
-    #    trade (e.g., Pre-IPO, Halted, Delisted).
-    # 2. NEVER fill missing prices with 0.0. This causes division-by-zero,
-    #    infinite returns, and breaks pipeline mathematics.
-    # 3. Features (like ATRP, TRP, RSI) can be filled with 0.0 where appropriate
-    #    to allow cross-sectional math to proceed without dropping the row.
-    # 4. Use .bfill() in portfolio simulation (QuantUtils) only to align newly
-    #    IPO'd stocks mid-period against the initial capital allocation.
-    # ------------------------------------------------------------------------
-    nan_price_replacement: float = 0.0  # DEPRECATED/UNSAFE: DO NOT USE FOR PRICES
+    nan_price_replacement: float = (
+        np.nan  # Fixed: Strict NaN enforcement, zero-filling prohibited
+    )
 
     # STRATEGY & MATH
     annual_period: int = 252
@@ -339,7 +450,7 @@ class TradingConfig:
     feature_zscore_clip: float = 4.0
     feature_ratio_clip: float = 10.0
 
-    # QUALITY/LIQUIDITY
+    # QUALITY / LIQUIDITY
     quality_window: int = 252
     quality_min_periods: int = 126
 
@@ -347,69 +458,77 @@ class TradingConfig:
     strategy_params: StrategyParams = field(default_factory=StrategyParams)
     thresholds: QualityThresholds = field(default_factory=QualityThresholds)
 
-    # TRAINING & SIMULATION PARAMETERS (Strategic Pivot Calibrated)
+    # TRAINING & SIMULATION PARAMETERS
     holding_period: int = 5
     rank_max_offset_percentile: float = 1.0
     rank_max_width: int = 10
-    min_basket_width: int = 5  # Diversify: 5 to 10 stocks dampens idiosyncratic drag
-    max_cash_pct: float = 0.0  # 100% Gross Equity Exposure (Zero Cash)
-    # min_active_tilt: float = (
-    #     0.70  # Strict Alpha Mandate: Caps benchmark shelter at 30%, forces 70%+ active stock basket
-    # )
-    min_active_tilt: float = (
-        0.20  # Caps benchmark shelter at 80%, forces min 20%+ active stock basket
-    )
+    min_basket_width: int = 5
+    max_cash_pct: float = 0.0
+    min_active_tilt: float = 0.20  # Enforces minimum 20% active stock basket
+
+    # UNIVERSE HYGIENE (GEN 47): Pure single-name equities in AlphaCache
+    exclude_non_equities: bool = True
+    excluded_tickers_filename: str = "excluded_non_equity_tickers.txt"
+
+    # JENSEN RESIDUAL ALPHA REWARD PARAMETERS (GEN 48: unclipped max_beta=5.0)
+    beta_window: int = 41
+    beta_clip_min: float = 0.20
+    beta_clip_max: float = 5.0
+
+    # TWO-SIDED HINGE BETA BARRIER PARAMETERS (Reverted to Gen 48 Control)
+    beta_penalty_lambda: float = 0.0005
+    beta_penalty_power: float = 1.0
+    beta_corridor_low: float = 0.90
+    beta_corridor_high: float = 1.25
+
+    # GEN 52: CROSS-SECTIONAL FACTOR ORTHOGONALIZATION AGAINST STOCK BETA
+    # Options: "none" | "linear" | "log"
+    factor_beta_ortho_mode: str = "log"
+
+    # GEN 55: BETA-NEUTRAL VALIDATION CHECKPOINT SELECTION
+    # Options: "beta_neutral" | "raw"
+    val_fitness_mode: str = "beta_neutral"
+
+    # GEN 60: RECENCY-FOCUSED CHUNK 1-4 VALIDATION (C0 anchor blocks retained in C1..4)
+    val_recency_c0_blocks: int = 1
+
+    # STRUCTURAL BETA-BUDGETED ACTIVE TILT (GEN 49 REFUTED / DISABLED)
+    enable_structural_beta_budget: bool = False
 
     # ENVIRONMENT CONTROLS
     randomize_start: bool = False
     episode_steps: int = 0
 
     # INSTITUTIONAL RL REWARD PARAMETERS
-    slippage_rate: float = 0.0010  # 10 bps round-trip slippage
-    loss_aversion_penalty: float = 0.0  # 0.0 = Linear spread
-    upside_alpha_mult: float = 1.0  # 1.0 = Strict linear spread (NO convex gambling)
+    slippage_rate: float = 0.0010
+    loss_aversion_penalty: float = 0.0
+    upside_alpha_mult: float = 1.0
 
-    # GAE & PPO HYPERPARAMETERS
-    gamma: float = 0.90
-    gae_lambda: float = 0.95
+    # QUANT-GRPO TOURNAMENT BATCHING & SCHEDULES
+    clip_coef: float = 0.2
+    max_grad_norm: float = 0.5
+    grpo_epochs: int = 4
+    num_steps: int = (
+        128  # 128 steps * 8 envs = 1,024 decision dates * 8 candidates = 8,192 tournament samples/ep
+    )
+    num_envs: int = 8
+    group_size: int = 8
+    mini_batch_size: int = 256
     learning_rate: float = 2.0e-4
-    critic_learning_rate: float = 8.0e-4
 
     # ENTROPY ANNEALING SCHEDULE
     entropy_coef: float = 0.0050
     entropy_coef_start: float = 0.0050  # Broader exploration
     entropy_coef_end: float = 0.0005  # Controlled convergence
 
-    # PPO BATCHING & LOSS COEFFICIENTS
-    clip_coef: float = 0.2
-    vf_coef: float = 0.5
-    max_grad_norm: float = 0.5
-    ppo_epochs: int = 4
-    num_steps: int = 512  # 512 steps * 8 envs = 4,096 timesteps per epoch
-    num_envs: int = 8
-    mini_batch_size: int = 256
-
     def to_dict(self) -> dict[str, Any]:
-        """
-        Serializes TradingConfig into a dictionary capturing all dataclass fields,
-        nested configuration objects (StrategyParams, QualityThresholds), and
-        dynamic property aliases (benchmark, gamma, dynamic_gamma).
-        Guarantees 100% fidelity to live runtime mutations.
-        """
+        """Serializes config to dictionary ensuring dynamic benchmark property is preserved."""
         res = asdict(self)
         res["benchmark"] = self.benchmark
-        res["gamma"] = self.gamma
-        res["dynamic_gamma"] = self.dynamic_gamma
         return res
 
     @property
-    def dynamic_gamma(self) -> float:
-        """Returns self.gamma to prevent accidental override to legacy overlapping horizon values."""
-        return self.gamma
-
-    @property
     def benchmark(self) -> str:
-        """Dynamic alias for benchmark_ticker conforming to TradingConfig domain model."""
         return self.benchmark_ticker
 
     @benchmark.setter
@@ -419,13 +538,28 @@ class TradingConfig:
     @classmethod
     def from_artifact(
         cls,
-        artifact_source: str | Path,
-        metadata: Optional[dict] = None,
+        artifact_source: Union[str, Path],
+        metadata: Optional[Dict[str, Any]] = None,
         blotter_df: Any = None,
-    ) -> "TradingConfig":
-        """Factory creating a TradingConfig dynamically populated from checkpoint payload grid_params."""
-        cfg = cls()
-        params = extract_run_hyperparameters(artifact_source, metadata, cfg, blotter_df)
+        param_extractor: Optional[Callable[..., Dict[str, Any]]] = None,
+    ) -> TradingConfig:
+        """Factory creating a TradingConfig populated dynamically from checkpoint metadata.
+
+        Safely falls back if external extraction kernel is not passed.
+        """
+        cfg: TradingConfig = cls()
+
+        extractor = param_extractor
+        if extractor is None:
+            extractor = extract_run_hyperparameters
+
+        if extractor is not None:
+            params = extractor(artifact_source, metadata, cfg, blotter_df)
+        elif isinstance(metadata, dict) and "grid_params" in metadata:
+            params = metadata["grid_params"]
+        else:
+            params = {}
+
         for k, v in params.items():
             if k == "benchmark":
                 cfg.benchmark_ticker = str(v)

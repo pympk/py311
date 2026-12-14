@@ -61,7 +61,9 @@ class DiscoveryEnv:
         randomize_start: bool = False,
         episode_steps: Optional[int] = None,
         start_idx_bounds: Optional[Tuple[int, int]] = None,
+        valid_segments: Optional[List[Tuple[int, int]]] = None,
         seed: Optional[int] = None,
+        beta_matrix: Optional[pd.DataFrame] = None,
     ):
         self.cube = feature_cube
         self.simple_ret_matrix = simple_ret_matrix
@@ -70,6 +72,7 @@ class DiscoveryEnv:
         self.config = config or TradingConfig()
         self.holding_period = self.config.holding_period
         self.start_idx_bounds = start_idx_bounds
+        self.valid_segments = valid_segments
         self.seed = seed
         self.rng = random.Random(seed) if seed is not None else random.Random()
 
@@ -92,6 +95,8 @@ class DiscoveryEnv:
         self._stock_simple_rets: List[pd.Series] = []
         self._mkt_rets: List[float] = []
         self._cash_rets: List[float] = []
+        self.beta_matrix = beta_matrix
+        self._stock_betas: List[Optional[pd.Series]] = []
 
         macro_cols = self.macro_df.columns if not self.macro_df.empty else []
         default_macro_row = pd.Series(0.0, index=macro_cols)
@@ -132,6 +137,18 @@ class DiscoveryEnv:
             self._cash_rets.append(
                 _extract_scalar_return(self.simple_ret_matrix, date, "CASH")
             )
+
+            # 7. Historical Stock Betas (Zero Lookahead at Date T Close)
+            if self.beta_matrix is not None:
+                if date in self.beta_matrix.index:
+                    val = self.beta_matrix.loc[date]
+                    self._stock_betas.append(
+                        cast(pd.Series, val.iloc[0])
+                        if isinstance(val, pd.DataFrame)
+                        else cast(pd.Series, val)
+                    )
+                else:
+                    self._stock_betas.append(None)
 
         self._audit_temporal_integrity()
         self.reset(seed=self.seed)
@@ -219,22 +236,52 @@ class DiscoveryEnv:
             idx = self.calendar.get_loc(start_date)
             self.current_date_idx = cast(int, idx)
         elif self.randomize_start and self.episode_steps > 0:
-            if self.start_idx_bounds is not None:
+            hard_ceiling = (
+                len(self.calendar) - self.episode_steps - self.holding_period - 1
+            )
+            if self.valid_segments is not None:
+                min_b, max_b = (
+                    self.start_idx_bounds
+                    if self.start_idx_bounds is not None
+                    else (0, len(self.calendar) - 1)
+                )
+                valid_ranges: List[Tuple[int, int]] = []
+                weights: List[int] = []
+                for seg_start, seg_end in self.valid_segments:
+                    lo = max(0, int(min_b), int(seg_start))
+                    hi = min(
+                        hard_ceiling,
+                        int(max_b),
+                        int(seg_end) - self.episode_steps + 1,
+                    )
+                    if hi >= lo:
+                        valid_ranges.append((lo, hi))
+                        weights.append(hi - lo + 1)
+                if not valid_ranges:
+                    raise ValueError(
+                        f"No valid episode start positions for episode_steps={self.episode_steps}, "
+                        f"start_idx_bounds={self.start_idx_bounds}, valid_segments={self.valid_segments}"
+                    )
+                total_starts = sum(weights)
+                pick = self.rng.randint(0, total_starts - 1)
+                cum = 0
+                chosen_idx = valid_ranges[0][0]
+                for (lo, hi), w in zip(valid_ranges, weights):
+                    if pick < cum + w:
+                        chosen_idx = lo + (pick - cum)
+                        break
+                    cum += w
+                self.current_date_idx = chosen_idx
+            elif self.start_idx_bounds is not None:
                 min_b, max_b = self.start_idx_bounds
                 min_idx = max(0, min_b)
-                hard_ceiling = (
-                    len(self.calendar) - self.episode_steps - self.holding_period - 1
-                )
                 max_idx = min(hard_ceiling, max_b)
                 self.current_date_idx = (
                     self.rng.randint(min_idx, max_idx) if max_idx > min_idx else min_idx
                 )
             else:
-                max_start_idx = (
-                    len(self.calendar) - self.episode_steps - self.holding_period - 1
-                )
                 self.current_date_idx = (
-                    self.rng.randint(0, max_start_idx) if max_start_idx > 0 else 0
+                    self.rng.randint(0, hard_ceiling) if hard_ceiling > 0 else 0
                 )
         else:
             self.current_date_idx = 0
@@ -264,7 +311,17 @@ class DiscoveryEnv:
         obs_dict = self._get_observation()
         ensemble = obs_dict["ensemble"]
 
-        # 1. Decode Action into Tickers & Dynamic Allocation Controls
+        # 1. Resolve Historical Stock Betas (Zero Lookahead at Date T Close)
+        stock_betas: Optional[pd.Series] = None
+        if self.beta_matrix is not None:
+            if self.current_date_idx < len(self._stock_betas):
+                stock_betas = self._stock_betas[self.current_date_idx]
+            if stock_betas is None:
+                raise KeyError(
+                    f"Decision date {date} missing from attached beta_matrix index."
+                )
+
+        # 2. Decode Action into Tickers & Dynamic Allocation Controls
         (
             selected_tickers,
             top_3,
@@ -282,9 +339,13 @@ class DiscoveryEnv:
             min_basket_width=self.config.min_basket_width,
             max_cash_pct=self.config.max_cash_pct,
             min_active_tilt=self.config.min_active_tilt,
+            stock_betas=stock_betas,
+            factor_beta_ortho_mode=getattr(
+                self.config, "factor_beta_ortho_mode", "none"
+            ),
         )
 
-        # 2. Extract Cross-Sectional Stock Simple Returns for Today
+        # 3. Extract Cross-Sectional Stock Simple Returns for Today
         if self.current_date_idx < len(self._stock_simple_rets):
             stock_simple_rets = self._stock_simple_rets[self.current_date_idx]
         else:
@@ -303,6 +364,7 @@ class DiscoveryEnv:
             stock_simple_rets=stock_simple_rets,
             bm_daily_simple_ret=daily_bm_simple_ret,
             cash_daily_simple_ret=daily_cash_simple_ret,
+            stock_betas=stock_betas,
         )
 
         decision_idx = self.current_date_idx
@@ -338,6 +400,9 @@ class DiscoveryEnv:
             "weight_cash": step_result.weight_cash,
             "equity_exposure": step_result.equity_exposure,
             "active_tilt": step_result.active_tilt,
+            "basket_beta": step_result.basket_beta,
+            "candidate_beta": step_result.candidate_beta,
+            "w_active_max": step_result.w_active_max,
             "max_score": max_s,
             "min_score": min_s,
             # Daily Simple Returns

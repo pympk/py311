@@ -14,42 +14,80 @@ import pytest
 from core.paths import OUTPUT_DIR
 
 
+def discover_active_generations() -> List[int]:
+    """
+    Dynamically scans OUTPUT_DIR and canonical_anchors for non-legacy Quant-GRPO blotters (gen >= 40).
+    Falls back to [40] if no Parquet blotters are detected during test collection.
+    """
+    search_dirs = [OUTPUT_DIR]
+    canonical_dir = OUTPUT_DIR / "canonical_anchors"
+    if canonical_dir.exists():
+        search_dirs.append(canonical_dir)
+
+    gens = set()
+    for d in search_dirs:
+        for p in d.glob("blotter_continuous_ex_post_blend_gen*.parquet"):
+            try:
+                gen_idx = int(p.stem.split("gen")[-1])
+                if gen_idx >= 40:
+                    gens.add(gen_idx)
+            except (ValueError, IndexError):
+                continue
+
+    return sorted(list(gens)) if gens else [40]
+
+
+ACTIVE_GENERATIONS = discover_active_generations()
+
+
 @pytest.fixture
 def gen_blotters(gen: int) -> Dict[str, pd.DataFrame]:
     """
     Dynamically locates and loads all constituent and blended blotters for generation `gen`.
-    Prioritizes output/canonical_anchors/ ground-truth vault for promoted production
-    baselines, falling back to OUTPUT_DIR for active in-flight experiments.
+    Prioritizes canonical_anchors/ vault for promoted blend baselines while gracefully
+    resolving constituent seed files from OUTPUT_DIR.
     """
     if not OUTPUT_DIR.exists():
         pytest.skip(f"Output directory {OUTPUT_DIR} does not exist.")
 
     canonical_dir = OUTPUT_DIR / "canonical_anchors"
-    has_canonical = (
+
+    # 1. Resolve ex-post blend blotter
+    blend_file = None
+    if (
         canonical_dir.exists()
         and (
             canonical_dir / f"blotter_continuous_ex_post_blend_gen{gen}.parquet"
         ).exists()
-        and len(list(canonical_dir.glob(f"blotter_continuous_s*_gen{gen}.parquet")))
-        >= 2
-    )
-    search_dir = canonical_dir if has_canonical else OUTPUT_DIR
+    ):
+        blend_file = (
+            canonical_dir / f"blotter_continuous_ex_post_blend_gen{gen}.parquet"
+        )
+    elif (OUTPUT_DIR / f"blotter_continuous_ex_post_blend_gen{gen}.parquet").exists():
+        blend_file = OUTPUT_DIR / f"blotter_continuous_ex_post_blend_gen{gen}.parquet"
 
-    blend_file = search_dir / f"blotter_continuous_ex_post_blend_gen{gen}.parquet"
-    if not blend_file.exists():
+    if blend_file is None:
         pytest.skip(
-            f"Gen {gen} blended blotter not found in {search_dir.name}: {blend_file.name}"
+            f"Gen {gen} blended blotter not found in OUTPUT_DIR or canonical_anchors"
         )
 
-    seed_files = sorted(
-        list(search_dir.glob(f"blotter_continuous_s*_gen{gen}.parquet"))
-    )
+    # 2. Resolve constituent seed blotters (search canonical_anchors first, fallback to OUTPUT_DIR)
+    seed_files = []
+    if canonical_dir.exists():
+        seed_files = sorted(
+            list(canonical_dir.glob(f"blotter_continuous_s*_gen{gen}.parquet"))
+        )
+    if len(seed_files) < 2:
+        seed_files = sorted(
+            list(OUTPUT_DIR.glob(f"blotter_continuous_s*_gen{gen}.parquet"))
+        )
+
     if not seed_files:
-        pytest.skip(f"No constituent seed blotters found for Gen {gen} in {search_dir}")
+        pytest.skip(f"No constituent seed blotters found for Gen {gen}")
 
     blotters: Dict[str, pd.DataFrame] = {}
     for p in seed_files:
-        # Extract seed tag (e.g., 's42' from 'blotter_continuous_s42_gen18.parquet')
+        # Extract seed tag (e.g., 's42' from 'blotter_continuous_s42_gen40.parquet')
         seed_tag = p.stem.split("_")[2]
         df = pd.read_parquet(p)
         date_col = "date" if "date" in df.columns else "decision_date"
@@ -71,7 +109,7 @@ def gen_blotters(gen: int) -> Dict[str, pd.DataFrame]:
 # =====================================================================
 
 
-@pytest.mark.parametrize("gen", [17, 18])
+@pytest.mark.parametrize("gen", ACTIVE_GENERATIONS)
 def test_temporal_alignment_and_monotonicity(
     gen: int, gen_blotters: Dict[str, pd.DataFrame]
 ):
@@ -94,7 +132,7 @@ def test_temporal_alignment_and_monotonicity(
         ), f"{name} date index diverges from blend reference"
 
 
-@pytest.mark.parametrize("gen", [17, 18])
+@pytest.mark.parametrize("gen", ACTIVE_GENERATIONS)
 def test_linear_return_blending_invariant(
     gen: int, gen_blotters: Dict[str, pd.DataFrame]
 ):
@@ -137,7 +175,7 @@ def test_linear_return_blending_invariant(
     )
 
 
-@pytest.mark.parametrize("gen", [17, 18])
+@pytest.mark.parametrize("gen", ACTIVE_GENERATIONS)
 def test_benchmark_return_identity_invariant(
     gen: int, gen_blotters: Dict[str, pd.DataFrame]
 ):
@@ -159,7 +197,7 @@ def test_benchmark_return_identity_invariant(
         )
 
 
-@pytest.mark.parametrize("gen", [17, 18])
+@pytest.mark.parametrize("gen", ACTIVE_GENERATIONS)
 def test_geometric_alpha_ratio_invariant(
     gen: int, gen_blotters: Dict[str, pd.DataFrame]
 ):
@@ -184,7 +222,7 @@ def test_geometric_alpha_ratio_invariant(
         )
 
 
-@pytest.mark.parametrize("gen", [17, 18])
+@pytest.mark.parametrize("gen", ACTIVE_GENERATIONS)
 def test_diversification_ratio_superiority(
     gen: int, gen_blotters: Dict[str, pd.DataFrame]
 ):
@@ -235,7 +273,7 @@ def test_diversification_ratio_superiority(
     )
 
 
-@pytest.mark.parametrize("gen", [17, 18])
+@pytest.mark.parametrize("gen", ACTIVE_GENERATIONS)
 def test_gross_exposure_and_zero_cash_mandate(
     gen: int, gen_blotters: Dict[str, pd.DataFrame]
 ):

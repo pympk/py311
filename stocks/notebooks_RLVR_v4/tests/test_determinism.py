@@ -1,27 +1,30 @@
 """
-End-to-End Bit-Level Determinism Regression Tripwire.
-Verifies SHA-256 state and IEEE 754 atol = 0.0 identity across independent training runs.
+tests/test_determinism.py
+
+End-to-End Bit-Level Determinism Regression Tripwire for Quant-GRPO.
+Verifies SHA-256 parameter state and IEEE 754 atol = 0.0 identity across independent training runs.
+Decoupled: Zero critic parameters, zero value bootstrapping, zero GAE temporal discounting.
 """
 
 import gc
 import hashlib
 import os
-from pathlib import Path
 import random
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 
 import numpy as np
 import pandas as pd
 import pytest
 import torch
 
+from core.oracle import VectorizedGroupSleeveOracle
 from core.paths import LOCAL_DATA_DIR
 from core.settings import CacheConfig, TradingConfig
 from data_pipeline.loader import load_processed_data
 from data_pipeline.utils import get_master_trading_calendar
 from rl_discovery.adapter import ObservationScaler, make_stratified_train_envs
 from rl_discovery.agent import AbsoluteZeroAgent
-from rl_discovery.trainer import PPOTrainer, RolloutBuffer
+from rl_discovery.trainer import GRPORolloutBuffer, GRPOTrainer
 
 
 def set_seed(seed: int) -> None:
@@ -66,9 +69,10 @@ def compute_agent_sha256(
 def execute_mini_chunk_run(
     seed: int,
     epochs: int = 2,
-    num_envs: int = 4,
-    num_steps: int = 64,
-    mini_batch_size: int = 64,
+    num_envs: int = 2,
+    num_steps: int = 32,
+    mini_batch_size: int = 32,
+    group_size: int = 8,
     device: torch.device = torch.device("cpu"),
 ) -> Tuple[AbsoluteZeroAgent, ObservationScaler, str, Dict[str, str], float]:
     set_seed(seed)
@@ -113,57 +117,104 @@ def execute_mini_chunk_run(
         seed=seed,
     )
 
-    trainer = PPOTrainer(
+    trainer = GRPOTrainer(
         agent=agent,
         lr=2.0e-4,
-        critic_lr=8.0e-4,
         clip_coef=config.clip_coef,
-        clip_vloss=True,
         ent_coef=config.entropy_coef_start,
         seed=seed,
     )
 
-    buffer = RolloutBuffer(
+    buffer = GRPORolloutBuffer(
         num_steps=num_steps,
-        num_envs=num_envs,
+        group_size=group_size,
         obs_dim=obs_dim,
         action_dim=action_dim,
+        num_envs=num_envs,
         device=device,
-        gamma=config.gamma,
-        gae_lambda=config.gae_lambda,
+    )
+
+    oracle = VectorizedGroupSleeveOracle(
+        config=config,
+        simple_ret_matrix=simple_ret_matrix,
+        calendar=cal_train,
     )
 
     total_observed_reward = 0.0
 
-    for _ in range(epochs):
+    for epoch in range(epochs):
         obs, _ = envs.reset()
         for _ in range(num_steps):
             obs_tensor = torch.tensor(obs, dtype=torch.float32, device=device)
             with torch.no_grad():
-                action, logprob, _, value = agent.get_action_and_value(obs_tensor)
+                actions, logprobs = agent.sample_group_actions(
+                    obs_tensor, group_size=group_size
+                )
 
-            next_obs, rewards, terminations, truncations, _ = envs.step(
-                action.cpu().numpy()
+            # Oracle group sleeve evaluation
+            group_rewards = torch.zeros((num_envs, group_size), device=device)
+            for env_i in range(num_envs):
+                raw_worker = envs.envs[env_i]
+                sub_env: Any = getattr(
+                    raw_worker, "env", getattr(raw_worker, "unwrapped", raw_worker)
+                )
+                obs_dict = sub_env._get_observation()
+                ensemble_t = obs_dict["ensemble"]
+
+                date_val = obs_dict.get("date", None)
+                if date_val is None or date_val == pd.Timestamp.min:
+                    curr_idx = getattr(
+                        sub_env,
+                        "current_date_idx",
+                        getattr(sub_env, "current_idx", None),
+                    )
+                    if curr_idx is not None and hasattr(sub_env, "calendar"):
+                        date_val = sub_env.calendar[curr_idx]
+
+                try:
+                    if date_val is None or pd.isna(date_val):
+                        raise ValueError(f"Worker {env_i} could not resolve date")
+                    date_ts = pd.Timestamp(date_val)
+                    res = oracle.evaluate_group_by_date(
+                        ensemble=ensemble_t,
+                        actions=actions[env_i],
+                        date=date_ts,
+                    )
+                    group_rewards[env_i] = torch.tensor(
+                        res.rewards, dtype=torch.float32, device=device
+                    )
+                except Exception:
+                    group_rewards[env_i] = torch.zeros(group_size, device=device)
+
+            # Step forward via primary action candidate (g=0)
+            primary_actions = actions[:, 0, :].cpu().numpy()
+            next_obs, step_rewards, _, _, _ = envs.step(primary_actions)
+
+            # Non-parametric relative group advantage
+            mu_G = group_rewards.mean(dim=-1, keepdim=True)
+            sigma_G = group_rewards.std(dim=-1, keepdim=True)
+            group_adv = torch.where(
+                sigma_G > 1e-8,
+                (group_rewards - mu_G) / (sigma_G + 1e-8),
+                torch.zeros_like(group_rewards),
             )
+
             buffer.add(
                 obs=obs,
-                action=action,
-                logprob=logprob,
-                reward=rewards * 25.0,
-                value=value,
-                terminations=terminations,
-                truncations=truncations,
+                actions=actions,
+                logprobs=logprobs,
+                advantages=group_adv,
+                rewards=group_rewards,
             )
-            total_observed_reward += float(np.sum(rewards))
+            total_observed_reward += float(np.sum(step_rewards))
             obs = next_obs
 
-        obs_tensor = torch.tensor(obs, dtype=torch.float32, device=device)
-        next_term_tensor = torch.tensor(
-            terminations, dtype=torch.float32, device=device
+        trainer.update_schedules(
+            current_epoch=epoch + 1,
+            total_epochs=epochs,
+            ent_start=config.entropy_coef_start,
+            ent_end=config.entropy_coef_end,
         )
-        with torch.no_grad():
-            next_values = agent.get_value(obs_tensor)
-        buffer.compute_advantages(next_values, next_termination=next_term_tensor)
 
         trainer.update(
             buffer=buffer,
@@ -171,7 +222,7 @@ def execute_mini_chunk_run(
             mini_batch_size=mini_batch_size,
             stratified_sampling=False,
         )
-        buffer.step = 0
+        buffer.reset()
 
     active_scaler = envs.get_attr("scaler")[0]
     envs.close()
@@ -183,7 +234,7 @@ def execute_mini_chunk_run(
 @pytest.mark.integration
 def test_chunk0_bit_level_determinism():
     target_seed = 42
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device("cpu")
 
     agent_1, scaler_1, hash_1, t_hashes_1, rew_1 = execute_mini_chunk_run(
         seed=target_seed, device=device
@@ -197,7 +248,7 @@ def test_chunk0_bit_level_determinism():
         seed=target_seed, device=device
     )
 
-    # 1. State Dict Weight Divergence Check
+    # 1. Parameter State Dict Weight Divergence Check
     for name, param1 in agent_1.state_dict().items():
         param2 = agent_2.state_dict()[name]
         diff = torch.max(torch.abs(param1 - param2)).item()

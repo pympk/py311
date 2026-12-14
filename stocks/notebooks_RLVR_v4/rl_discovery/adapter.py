@@ -1,6 +1,6 @@
 """
 Observation adapters, scalers, Gym wrappers, and Stratified Vectorized Environment Factories
-for continuous action Actor-Critic PPO.
+for continuous-action Quant-GRPO (Group Relative Policy Optimization).
 """
 
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -14,13 +14,30 @@ from rl_discovery.environment import DiscoveryEnv
 
 class ObservationScaler:
     """
-    Welford online running mean and variance tracker with inverse hyperbolic sine scaling.
+    Welford online running mean and M2 tracker with inverse hyperbolic sine scaling,
+    supporting exact parallel Chan's variance merging across vectorized workers via
+    unsynchronized epoch deltas (preventing warm-start prior double-counting).
     """
 
     def __init__(self, shape: Tuple[int, ...] = (46,), clip_max: float = 5.0):
         self.mean = np.zeros(shape, dtype=np.float32)
         self.var = np.ones(shape, dtype=np.float32)
         self.count = 1e-4
+        self._delta_mean = np.zeros(shape, dtype=np.float64)
+        self._delta_var = np.zeros(shape, dtype=np.float64)
+        self._delta_count = 0.0
+
+    def reset_deltas(self) -> None:
+        self._delta_mean = np.zeros(self.mean.shape, dtype=np.float64)
+        self._delta_var = np.zeros(self.var.shape, dtype=np.float64)
+        self._delta_count = 0.0
+
+    def get_state(self) -> Dict[str, Any]:
+        return {
+            "mean": self.mean.copy(),
+            "var": self.var.copy(),
+            "count": float(self.count),
+        }
 
     def transform(self, x: np.ndarray, update: bool = True) -> np.ndarray:
         if update:
@@ -30,22 +47,75 @@ class ObservationScaler:
             delta2 = x - self.mean
             self.var += delta * delta2
 
+            x64 = np.asarray(x, dtype=np.float64)
+            self._delta_count += 1.0
+            d1 = x64 - self._delta_mean
+            self._delta_mean += d1 / self._delta_count
+            d2 = x64 - self._delta_mean
+            self._delta_var += d1 * d2
+
         variance = self.var / self.count
         std = np.sqrt(variance) + 1e-8
         scaled_x = (x - self.mean) / std
         return np.arcsinh(scaled_x)
 
     def load_state(
-        self, other_scaler: Union[Dict[str, Any], "ObservationScaler"]
+        self,
+        other_scaler: Optional[Union[Dict[str, Any], "ObservationScaler"]] = None,
     ) -> None:
+        if other_scaler is None:
+            return
         if isinstance(other_scaler, dict):
-            self.mean = other_scaler["mean"].copy()
-            self.var = other_scaler["var"].copy()
-            self.count = float(other_scaler["count"])
+            if "mean" not in other_scaler or "var" not in other_scaler:
+                return
+            self.mean = np.asarray(other_scaler["mean"], dtype=np.float32).copy()
+            self.var = np.asarray(other_scaler["var"], dtype=np.float32).copy()
+            self.count = float(other_scaler.get("count", 1e-4))
         else:
             self.mean = other_scaler.mean.copy()
             self.var = other_scaler.var.copy()
             self.count = float(other_scaler.count)
+        self.reset_deltas()
+
+    @staticmethod
+    def merge_worker_scalers(
+        base_state: Optional[Union[Dict[str, Any], "ObservationScaler"]],
+        worker_scalers: List["ObservationScaler"],
+    ) -> Dict[str, Any]:
+        """Merges worker epoch deltas onto base_state via exact float64 Chan's formula."""
+        if not worker_scalers:
+            raise ValueError("worker_scalers cannot be empty.")
+
+        if base_state is None:
+            shape = worker_scalers[0].mean.shape
+            m_mean = np.zeros(shape, dtype=np.float64)
+            m_var = np.ones(shape, dtype=np.float64)
+            m_count = 1e-4
+        elif isinstance(base_state, dict):
+            m_mean = np.asarray(base_state["mean"], dtype=np.float64).copy()
+            m_var = np.asarray(base_state["var"], dtype=np.float64).copy()
+            m_count = float(base_state.get("count", 1e-4))
+        else:
+            m_mean = np.asarray(base_state.mean, dtype=np.float64).copy()
+            m_var = np.asarray(base_state.var, dtype=np.float64).copy()
+            m_count = float(base_state.count)
+
+        for ws in worker_scalers:
+            nb = float(ws._delta_count)
+            if nb <= 0.0:
+                continue
+            na = m_count
+            total_n = na + nb
+            delta = ws._delta_mean - m_mean
+            m_mean = m_mean + delta * (nb / total_n)
+            m_var = m_var + ws._delta_var + (delta * delta) * ((na * nb) / total_n)
+            m_count = total_n
+
+        return {
+            "mean": m_mean.astype(np.float32),
+            "var": m_var.astype(np.float32),
+            "count": float(m_count),
+        }
 
 
 class ObservationAdapter:
@@ -97,7 +167,8 @@ class ObservationAdapter:
 
 class RLVRGymEnv(gym.Env):
     """
-    Gym wrapper for DiscoveryEnv with integrated state scaling and telemetry isolation.
+    Gym wrapper for DiscoveryEnv with integrated state scaling, telemetry isolation,
+    and hermetic sub-environment PRNG seed retention.
     """
 
     def __init__(
@@ -109,6 +180,7 @@ class RLVRGymEnv(gym.Env):
         super().__init__()
         self.env = discovery_env
         self.macro_df = macro_df
+        self.worker_seed = seed
 
         self.num_features = self.env.cube.shape[1]
         self.num_macro = len(self.macro_df.columns)
@@ -124,13 +196,24 @@ class RLVRGymEnv(gym.Env):
         if seed is not None:
             self.action_space.seed(seed)
             self.observation_space.seed(seed)
+            # Initialize Gymnasium PRNG immediately to block /dev/urandom fallback leaks
+            super().reset(seed=seed)
 
         self.scaler = ObservationScaler(shape=(self.obs_dim,))
         self.is_training = True
 
     def reset(self, seed=None, options=None) -> Tuple[np.ndarray, Dict[str, Any]]:
-        super().reset(seed=seed)
-        obs_dict = self.env.reset(seed=seed)
+        # Preserve determinism across unseeded resets while avoiding repetitive start loops
+        target_seed = seed
+        if (
+            target_seed is None
+            and getattr(self, "_np_random", None) is None
+            and self.worker_seed is not None
+        ):
+            target_seed = self.worker_seed
+
+        super().reset(seed=target_seed)
+        obs_dict = self.env.reset(seed=target_seed)
         raw_obs = self._build_obs(obs_dict)
         scaled_obs = self.scaler.transform(raw_obs, update=self.is_training)
         info = {"date": obs_dict.get("date", pd.Timestamp.min)}
@@ -172,27 +255,36 @@ def make_stratified_train_envs(
     calendar: pd.DatetimeIndex,
     macro_df: pd.DataFrame,
     config: TradingConfig,
-    num_envs: int = 8,
-    episode_steps: int = 512,
+    num_envs: Optional[int] = None,
+    episode_steps: Optional[int] = None,
     hist_cutoff_idx: Optional[int] = None,
     initial_scaler_state: Optional[Union[Dict[str, Any], ObservationScaler]] = None,
     seed: Optional[int] = None,
+    beta_matrix: Optional[pd.DataFrame] = None,
+    valid_segments: Optional[List[Tuple[int, int]]] = None,
 ) -> gym.vector.SyncVectorEnv:
     """
     Constructs a vectorized SyncVectorEnv enforcing Generation 17 Stratified Replay bounds
     with strict rank-isolated worker seeding (seed + rank * 1000).
     """
+    active_num_envs = num_envs if num_envs is not None else int(config.num_envs)
+    active_episode_steps = (
+        episode_steps
+        if episode_steps is not None
+        else int(getattr(config, "num_steps", getattr(config, "episode_steps", 128)))
+    )
+
     if hist_cutoff_idx is not None:
-        if num_envs < 2 or num_envs % 2 != 0:
+        if active_num_envs < 2 or active_num_envs % 2 != 0:
             raise ValueError(
-                f"num_envs must be an even integer >= 2 for stratified sampling, got {num_envs}."
+                f"num_envs must be an even integer >= 2 for stratified sampling, got {active_num_envs}."
             )
         if hist_cutoff_idx <= 0 or hist_cutoff_idx >= len(calendar):
             raise ValueError(
                 f"hist_cutoff_idx={hist_cutoff_idx} is out of bounds for calendar of length {len(calendar)}."
             )
 
-    half_envs = num_envs // 2
+    half_envs = active_num_envs // 2
 
     def make_env_thunk(rank: int) -> Callable[[], RLVRGymEnv]:
         def thunk() -> RLVRGymEnv:
@@ -214,9 +306,11 @@ def make_stratified_train_envs(
                 macro_df=macro_df,
                 config=config,
                 randomize_start=True,
-                episode_steps=episode_steps,
+                episode_steps=active_episode_steps,
                 start_idx_bounds=bounds,
+                valid_segments=valid_segments,
                 seed=worker_seed,
+                beta_matrix=beta_matrix,
             )
             gym_env = RLVRGymEnv(discovery_env, macro_df, seed=worker_seed)
             gym_env.is_training = True
@@ -226,7 +320,7 @@ def make_stratified_train_envs(
 
         return thunk
 
-    return gym.vector.SyncVectorEnv([make_env_thunk(i) for i in range(num_envs)])
+    return gym.vector.SyncVectorEnv([make_env_thunk(i) for i in range(active_num_envs)])
 
 
 def make_eval_env(
@@ -237,6 +331,7 @@ def make_eval_env(
     config: TradingConfig,
     scaler_state: Optional[Union[Dict[str, Any], ObservationScaler]] = None,
     seed: Optional[int] = None,
+    beta_matrix: Optional[pd.DataFrame] = None,
 ) -> RLVRGymEnv:
     """
     Constructs a deterministic validation / test RLVRGymEnv enforcing:
@@ -252,9 +347,31 @@ def make_eval_env(
         randomize_start=False,
         episode_steps=0,
         seed=seed,
+        beta_matrix=beta_matrix,
     )
     gym_env = RLVRGymEnv(discovery_env, macro_df, seed=seed)
     gym_env.is_training = False
     if scaler_state is not None:
         gym_env.scaler.load_state(scaler_state)
     return gym_env
+
+
+def sync_vector_env_scalers(
+    vec_env: gym.vector.SyncVectorEnv,
+    base_state: Optional[Union[Dict[str, Any], ObservationScaler]] = None,
+) -> Dict[str, Any]:
+    """Merges ObservationScaler epoch deltas across all SyncVectorEnv workers and broadcasts back."""
+    worker_scalers: List[ObservationScaler] = []
+    for env_wrapper in vec_env.envs:
+        scaler = getattr(
+            env_wrapper,
+            "scaler",
+            getattr(getattr(env_wrapper, "unwrapped", env_wrapper), "scaler", None),
+        )
+        if scaler is not None:
+            worker_scalers.append(scaler)
+
+    merged_state = ObservationScaler.merge_worker_scalers(base_state, worker_scalers)
+    for scaler in worker_scalers:
+        scaler.load_state(merged_state)
+    return merged_state

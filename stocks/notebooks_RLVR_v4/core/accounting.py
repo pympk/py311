@@ -46,6 +46,11 @@ class MTMStepResult:
     active_sleeves_count: int
     active_tickers: List[str]
 
+    # --- Structural Beta Budgeting Telemetry ---
+    basket_beta: float = 1.0
+    candidate_beta: float = 1.0
+    w_active_max: float = 1.0
+
 
 class MTMPortfolioEngine:
     """STATEFUL: Mark-to-Market Overlapping FIFO Sleeve Portfolio Engine with
@@ -107,12 +112,37 @@ class MTMPortfolioEngine:
     def calculate_sleeve_simple_ret(
         sleeve: List[str],
         stock_simple_rets: Union[pd.Series, pd.DataFrame, Dict[str, float]],
+        fallback_ret: float = 0.0,
     ) -> float:
         """Slices the DataFrame and delegates mean return reduction to QuantUtils."""
         ret_arr = MTMPortfolioEngine.extract_sleeve_return_array(
             sleeve, stock_simple_rets
         )
+        if ret_arr.size == 0 or not np.any(np.isfinite(ret_arr)):
+            return float(fallback_ret)
         return QuantUtils.calculate_equal_weight_return(ret_arr)
+
+    @staticmethod
+    def calculate_sleeve_beta(
+        sleeve: List[str],
+        stock_betas: Optional[Union[pd.Series, pd.DataFrame, Dict[str, float]]],
+    ) -> float:
+        """Computes equal-weight basket beta for a sleeve, filling missing/NaN entries with 1.0."""
+        if not sleeve or stock_betas is None:
+            return 1.0
+        if isinstance(stock_betas, pd.DataFrame):
+            row = stock_betas.iloc[0]
+            vals = row.reindex(sleeve).fillna(1.0).to_numpy(dtype=np.float64)
+        elif isinstance(stock_betas, pd.Series):
+            vals = stock_betas.reindex(sleeve).fillna(1.0).to_numpy(dtype=np.float64)
+        elif isinstance(stock_betas, dict):
+            vals = np.array(
+                [float(stock_betas.get(t, 1.0)) for t in sleeve], dtype=np.float64
+            )
+        else:
+            return 1.0
+        vals = np.where(np.isfinite(vals), vals, 1.0)
+        return float(np.mean(vals)) if vals.size > 0 else 1.0
 
     def step(
         self,
@@ -122,6 +152,7 @@ class MTMPortfolioEngine:
         stock_simple_rets: Union[pd.Series, pd.DataFrame, Dict[str, float]],
         bm_daily_simple_ret: float,
         cash_daily_simple_ret: float = 0.0,
+        stock_betas: Optional[Union[pd.Series, pd.DataFrame, Dict[str, float]]] = None,
     ) -> MTMStepResult:
         """Executes one Mark-to-Market daily transition step."""
         # 1. State Transition: Pending sleeve from prior decision executes NOW (T Close)
@@ -132,9 +163,12 @@ class MTMPortfolioEngine:
 
         # 2. Compute realized return across currently active sleeves over (T -> T+1)
         num_active = len(self.active_sleeves)
-        if num_active > 0:
+        has_active_holdings = any(len(s) > 0 for s in self.active_sleeves)
+        if num_active > 0 and has_active_holdings:
             sleeve_simple_returns = [
-                self.calculate_sleeve_simple_ret(sleeve, stock_simple_rets)
+                self.calculate_sleeve_simple_ret(
+                    sleeve, stock_simple_rets, fallback_ret=bm_daily_simple_ret
+                )
                 for sleeve in self.active_sleeves
             ]
             active_sum = float(np.sum(sleeve_simple_returns))
@@ -145,15 +179,51 @@ class MTMPortfolioEngine:
         else:
             gross_stock_daily_simple_ret = bm_daily_simple_ret
 
-        # 3. Dynamic Tri-Asset Weights
-        if num_active > 0 or len(selected_tickers) > 0:
-            w_active = equity_exposure * active_tilt
-            w_benchmark = equity_exposure * (1.0 - active_tilt)
-            w_cash = max(0.0, 1.0 - (w_active + w_benchmark))
+        # 3. Active Basket Beta & Dynamic Tri-Asset Weights (Structural Beta Budgeting)
+        enable_budget = bool(
+            getattr(self.config, "enable_structural_beta_budget", False)
+        )
+        if has_active_holdings and stock_betas is not None:
+            sleeve_betas = [
+                (
+                    self.calculate_sleeve_beta(sleeve, stock_betas)
+                    if len(sleeve) > 0
+                    else 1.0
+                )
+                for sleeve in self.active_sleeves
+            ]
+            unfilled_count = self.holding_period - num_active
+            basket_beta = float(
+                (float(np.sum(sleeve_betas)) + (unfilled_count * 1.0))
+                / self.holding_period
+            )
+        else:
+            basket_beta = 1.0
+
+        if has_active_holdings:
+            w_active, w_benchmark, w_cash, w_active_max = (
+                QuantUtils.calculate_beta_budgeted_weights(
+                    basket_beta=basket_beta,
+                    equity_exposure=equity_exposure,
+                    active_tilt=active_tilt,
+                    corridor_low=float(getattr(self.config, "beta_corridor_low", 0.90)),
+                    corridor_high=float(
+                        getattr(self.config, "beta_corridor_high", 1.25)
+                    ),
+                    min_active_tilt=float(
+                        getattr(self.config, "min_active_tilt", 0.20)
+                    ),
+                    enable_budget=enable_budget,
+                )
+            )
+            candidate_beta = float((w_active * basket_beta) + (w_benchmark * 1.0))
         else:
             w_active = 0.0
             w_benchmark = equity_exposure
             w_cash = max(0.0, 1.0 - (w_active + w_benchmark))
+            w_active_max = 1.0
+            basket_beta = 1.0
+            candidate_beta = float(equity_exposure * 1.0)
 
         # 4. Turnover Slippage Loss: applied when a pending sleeve executes
         slippage_daily_simple_loss = (
@@ -238,7 +308,10 @@ class MTMPortfolioEngine:
             penalized_alpha_daily_log_reward=penalized_alpha_daily_log_reward,
             agent_equity=new_p_equity,
             benchmark_equity=new_bm_equity,
-            alpha_equity=new_alpha_equity,  # Strictly V_p / V_bm (never 350 again!)
+            alpha_equity=new_alpha_equity,
             active_sleeves_count=len(self.active_sleeves),
             active_tickers=selected_tickers,
+            basket_beta=basket_beta,
+            candidate_beta=candidate_beta,
+            w_active_max=w_active_max,
         )

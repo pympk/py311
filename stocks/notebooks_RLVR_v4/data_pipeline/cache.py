@@ -134,21 +134,19 @@ class CheckpointAlphaCache(AlphaCache):
     def build(
         self,
         start_date: str = "2024-01-01",
-        end_date: str = "DEFAULT",
+        end_date: str | None = "DEFAULT",
         checkpoint_path: Path | None = None,
         save_every_n_days: int = 20,
+        overwrite: bool = False,
     ):
         all_dates = self.screener.trading_calendar
 
-        # Resolve end date with maximum flexibility:
         resolved_end_date = None
         if end_date == "DEFAULT":
-            # Check environment variable first
             env_val = os.environ.get("CACHE_END_DATE")
             if env_val and env_val.strip().lower() not in ("none", "null", ""):
                 resolved_end_date = env_val.strip()
             else:
-                # Check CacheConfig fallback
                 config_val = getattr(CacheConfig, "END_DATE", None)
                 if config_val and str(config_val).strip().lower() not in (
                     "none",
@@ -157,12 +155,8 @@ class CheckpointAlphaCache(AlphaCache):
                 ):
                     resolved_end_date = str(config_val).strip()
         elif end_date is not None:
-            # User explicitly passed a specific end date string (e.g., "2026-06-04")
             resolved_end_date = end_date
 
-        # If end_date is explicitly set to None, resolved_end_date remains None (no limit)
-
-        # Filter the target trading dates
         target_dates = [d for d in all_dates if d >= pd.Timestamp(start_date)]
         if resolved_end_date:
             target_dates = [
@@ -179,7 +173,6 @@ class CheckpointAlphaCache(AlphaCache):
             print(
                 "[INFO] No checkpoint path specified. Proceeding with standard build."
             )
-            # Standard inline execution using the resolved date limits
             cache_parts = []
             for i, date in enumerate(target_dates):
                 ensemble = self.compute_alpha_ensemble(date, self.lookbacks)
@@ -196,10 +189,18 @@ class CheckpointAlphaCache(AlphaCache):
                 self.feature_cube = pd.concat(cache_parts).sort_index()
             return
 
+        if overwrite and checkpoint_path.exists():
+            backup_path = checkpoint_path.with_suffix(".parquet.pre_rebuild_bak")
+            if backup_path.exists():
+                backup_path.unlink()
+            checkpoint_path.rename(backup_path)
+            print(
+                f"[OVERWRITE] Archived existing cache to {backup_path.name} for clean rebuild."
+            )
+
         existing_df = pd.DataFrame()
         processed_dates = set()
 
-        # Load existing progress file
         if checkpoint_path.exists():
             try:
                 existing_df = pd.read_parquet(checkpoint_path)

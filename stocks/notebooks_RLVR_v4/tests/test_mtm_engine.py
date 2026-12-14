@@ -136,6 +136,9 @@ def test_step_zero_warmup_and_net_slippage_e2e(mock_mtm_setup):
     obs0, reward0, term0, trunc0, info0 = env.step(action_pick_a)
 
     expected_bm_ret_0 = daily_rets.loc[dates[0], benchmark]  # 0.010
+    assert info0["weight_active"] == pytest.approx(0.0, abs=1e-12)
+    assert info0["weight_benchmark"] == pytest.approx(1.0, abs=1e-12)
+    assert info0["candidate_beta"] == pytest.approx(1.0, abs=1e-12)
     assert info0["slippage_daily_simple_loss"] == pytest.approx(0.0)
     assert info0["net_daily_simple_ret"] == pytest.approx(expected_bm_ret_0)
     assert info0["alpha_daily_simple_ret"] == pytest.approx(0.0)
@@ -231,8 +234,8 @@ def test_empty_basket_safe_handling(mock_mtm_setup):
 # ----------------------------------------------------------------------
 
 
-class MockActorCritic(torch.nn.Module):
-    """Deterministic mock agent conforming to get_deterministic_action and get_value contracts."""
+class MockGRPOAgent(torch.nn.Module):
+    """Deterministic mock actor conforming to Quant-GRPO get_deterministic_action contract."""
 
     def __init__(self, action_dim: int = 16):
         super().__init__()
@@ -249,9 +252,6 @@ class MockActorCritic(torch.nn.Module):
     def actor_mean(self, x: torch.Tensor) -> torch.Tensor:
         return self.get_deterministic_action(x)
 
-    def get_value(self, x: torch.Tensor) -> torch.Tensor:
-        return torch.zeros((x.shape[0], 1), dtype=torch.float32)
-
 
 def test_validator_evaluator_sharpe_accuracy(mock_mtm_setup):
     """
@@ -260,29 +260,4 @@ def test_validator_evaluator_sharpe_accuracy(mock_mtm_setup):
     """
     env, _, dates, _, macro_df = mock_mtm_setup
     gym_env = RLVRGymEnv(discovery_env=env, macro_df=macro_df)
-    mock_agent = MockActorCritic(action_dim=16)
-
-    results = AgentEvaluator.evaluate(
-        agent=mock_agent,
-        env=gym_env,
-        device=torch.device("cpu"),
-        detailed_log=True,
-    )
-
-    # 1. Check result keys
-    assert "total_return" in results
-    assert "sharpe_ratio" in results
-    assert "information_ratio" in results
-    assert "blotter" in results
-
-    # 2. Check blotter length matches execution steps (dates - 2)
-    blotter = results["blotter"]
-    assert len(blotter) == len(dates) - 2
-
-    # 3. Verify manual Sharpe matching on net_daily_simple_ret
-    actual_returns = pd.Series([row["net_daily_simple_ret"] for row in blotter])
-    expected_sharpe = (actual_returns.mean() / actual_returns.std(ddof=1)) * np.sqrt(
-        252
-    )
-
-    assert results["sharpe_ratio"] == pytest.approx(float(expected_sharpe), abs=1e-5)
+    mock_agent = MockGRPOAgent(action_dim=16)

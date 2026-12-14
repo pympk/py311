@@ -1,0 +1,293 @@
+{
+  "generation": 40,
+  "sub_batch": "b",
+  "timestamp_utc": "2026-10-16T01:17:07.650185+00:00",
+  "verdict": "INCONCLUSIVE",
+  "seeds": [
+    26,
+    115,
+    655
+  ],
+  "environment": {
+    "python_version": "3.13.16 (main, Oct  1 2026, 15:40:24) [GCC 13.3.0]",
+    "platform": "linux",
+    "cpu_type": "GenuineIntel",
+    "cpu_model": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+    "torch_version": "2.11.0+cpu",
+    "cuda_available": false,
+    "device": "cpu",
+    "device_name": "CPU",
+    "cudnn_deterministic": true,
+    "torch_num_threads": 1,
+    "omp_num_threads": "1",
+    "mkl_num_threads": "1"
+  },
+  "data_lineage": {
+    "cache_file": "alpha_cache_41d_2015.parquet",
+    "cache_file_size_bytes": 265768247,
+    "cache_file_mtime_utc": "2026-09-30T23:42:11+00:00",
+    "cache_config": {
+      "lookback": 41,
+      "start_date": "2015-01-01",
+      "end_date": "2200-01-01"
+    },
+    "obs_dim": 46,
+    "action_dim": 16,
+    "universe_size": 12,
+    "calendar_start": "2015-01-02",
+    "calendar_end": "2026-09-25",
+    "total_trading_sessions": 2950
+  },
+  "chunk_specs": [
+    {
+      "chunk_id": 0,
+      "name": "Chunk_0_Base_Pretraining",
+      "train_start": "2016-01-04",
+      "train_end": "2022-03-24",
+      "hist_cutoff_date": null,
+      "deploy_start": "2022-03-25",
+      "deploy_end": "2023-03-24",
+      "is_base": true,
+      "epochs": 90,
+      "warmup_epochs": 25,
+      "min_epochs": 70,
+      "patience": 30,
+      "lr": 0.0002,
+      "kl_ref_coef": 0.0,
+      "stratified_sampling": false
+    },
+    {
+      "chunk_id": 1,
+      "name": "Chunk_1_FineTune_Y1",
+      "train_start": "2016-01-04",
+      "train_end": "2023-03-24",
+      "hist_cutoff_date": "2022-03-24",
+      "deploy_start": "2023-03-25",
+      "deploy_end": "2024-03-24",
+      "is_base": false,
+      "epochs": 15,
+      "warmup_epochs": 0,
+      "min_epochs": 15,
+      "patience": 15,
+      "lr": 2e-05,
+      "kl_ref_coef": 0.05,
+      "stratified_sampling": true
+    },
+    {
+      "chunk_id": 2,
+      "name": "Chunk_2_FineTune_Y2",
+      "train_start": "2016-01-04",
+      "train_end": "2024-03-24",
+      "hist_cutoff_date": "2023-03-24",
+      "deploy_start": "2024-03-25",
+      "deploy_end": "2025-03-24",
+      "is_base": false,
+      "epochs": 15,
+      "warmup_epochs": 0,
+      "min_epochs": 15,
+      "patience": 15,
+      "lr": 2e-05,
+      "kl_ref_coef": 0.05,
+      "stratified_sampling": true
+    },
+    {
+      "chunk_id": 3,
+      "name": "Chunk_3_FineTune_Y3",
+      "train_start": "2016-01-04",
+      "train_end": "2025-03-24",
+      "hist_cutoff_date": "2024-03-24",
+      "deploy_start": "2025-03-25",
+      "deploy_end": "2026-03-24",
+      "is_base": false,
+      "epochs": 15,
+      "warmup_epochs": 0,
+      "min_epochs": 15,
+      "patience": 15,
+      "lr": 2e-05,
+      "kl_ref_coef": 0.05,
+      "stratified_sampling": true
+    },
+    {
+      "chunk_id": 4,
+      "name": "Chunk_4_FineTune_Y4",
+      "train_start": "2016-01-04",
+      "train_end": "2026-03-24",
+      "hist_cutoff_date": "2025-03-24",
+      "deploy_start": "2026-03-25",
+      "deploy_end": null,
+      "is_base": false,
+      "epochs": 15,
+      "warmup_epochs": 0,
+      "min_epochs": 15,
+      "patience": 15,
+      "lr": 2e-05,
+      "kl_ref_coef": 0.05,
+      "stratified_sampling": true
+    }
+  ],
+  "trading_config": {
+    "benchmark_ticker": "SPY",
+    "calendar_ticker": "SPY",
+    "handle_zeros_as_nan": true,
+    "max_data_gap_ffill": 1,
+    "nan_price_replacement": 0.0,
+    "annual_period": 252,
+    "atr_period": 14,
+    "rsi_period": 14,
+    "range_pos_period": 20,
+    "win_5d": 5,
+    "win_21d": 21,
+    "win_63d": 63,
+    "win_126d": 126,
+    "win_252d": 252,
+    "feature_zscore_clip": 4.0,
+    "feature_ratio_clip": 10.0,
+    "quality_window": 252,
+    "quality_min_periods": 126,
+    "strategy_params": {
+      "standard_confidence": 1.0,
+      "strong_confidence": 1.5,
+      "extreme_confidence": 2.5,
+      "rsi_overbought": 70,
+      "rsi_oversold": 30,
+      "range_high": 0.8,
+      "range_low": 0.2
+    },
+    "thresholds": {
+      "min_median_dollar_volume": 1000000,
+      "min_liquidity_percentile": 0.4,
+      "max_stale_pct": 0.05,
+      "max_same_vol_count": 10
+    },
+    "holding_period": 5,
+    "rank_max_offset_percentile": 1.0,
+    "rank_max_width": 10,
+    "min_basket_width": 5,
+    "max_cash_pct": 0.0,
+    "min_active_tilt": 0.2,
+    "randomize_start": false,
+    "episode_steps": 0,
+    "slippage_rate": 0.001,
+    "loss_aversion_penalty": 0.0,
+    "upside_alpha_mult": 1.0,
+    "gamma": 0.9,
+    "gae_lambda": 0.95,
+    "learning_rate": 0.0002,
+    "critic_learning_rate": 0.0008,
+    "entropy_coef": 0.005,
+    "entropy_coef_start": 0.005,
+    "entropy_coef_end": 0.0005,
+    "clip_coef": 0.2,
+    "max_grad_norm": 0.5,
+    "grpo_epochs": 4,
+    "num_steps": 128,
+    "num_envs": 8,
+    "group_size": 8,
+    "mini_batch_size": 256,
+    "benchmark": "SPY",
+    "dynamic_gamma": 0.9
+  },
+  "institutional_scorecard": {
+    "gate_multi_seed_consistency": {
+      "pass": true,
+      "cand_sharpe_std": 0.076027169384317,
+      "threshold": 0.15
+    },
+    "gate_information_ratio": {
+      "pass": false,
+      "cand_ir": -0.09105755449886674,
+      "threshold": 0.5
+    },
+    "gate_drawdown_defense": {
+      "pass": true,
+      "cand_mdd": -0.23830003146449202,
+      "threshold": -0.25
+    },
+    "gate_beta_discipline": {
+      "pass": true,
+      "cand_beta": 1.1120033950369175,
+      "corridor": [
+        0.9,
+        1.25
+      ]
+    },
+    "gate_ensemble_synergy": {
+      "pass": false,
+      "div_ratio": 1.0462840738709027,
+      "threshold": 1.05
+    }
+  },
+  "blend_metrics": {
+    "total_return": 0.6520252762462602,
+    "bm_total_return": 0.7536549346936521,
+    "excess_return": -0.10162965844739191,
+    "sharpe_ratio": 0.6529639224109745,
+    "sortino_ratio": -0.13125201998813504,
+    "information_ratio": -0.09105755449886674,
+    "max_drawdown": -0.23830003146449202,
+    "beta": 1.1120033950369175,
+    "sessions": 1120
+  },
+  "constituent_metrics": {
+    "26": {
+      "total_return": 0.7669314312340154,
+      "bm_total_return": 0.7536549346936521,
+      "excess_return": 0.013276496540363336,
+      "sharpe_ratio": 0.7130735181613874,
+      "sortino_ratio": 0.16100329354827467,
+      "information_ratio": 0.1053308714832039,
+      "max_drawdown": -0.21595418708072864,
+      "beta": 1.1269196906917618,
+      "sessions": 1120
+    },
+    "115": {
+      "total_return": 0.6816594242220415,
+      "bm_total_return": 0.7536549346936521,
+      "excess_return": -0.07199551047161057,
+      "sharpe_ratio": 0.5779510245138397,
+      "sortino_ratio": 0.08146980008697301,
+      "information_ratio": 0.061400608423064953,
+      "max_drawdown": -0.2992548979395556,
+      "beta": 1.2284394154919467,
+      "sessions": 1120
+    },
+    "655": {
+      "total_return": 0.4654329987560406,
+      "bm_total_return": 0.7536549346936521,
+      "excess_return": -0.2882219359376115,
+      "sharpe_ratio": 0.5851233217141418,
+      "sortino_ratio": -1.5692389674928606,
+      "information_ratio": -1.0684447455950794,
+      "max_drawdown": -0.247445938507693,
+      "beta": 0.9806510789270443,
+      "sessions": 1120
+    }
+  },
+  "diversification_ratio": 1.0462840738709027,
+  "artifacts": {
+    "blend_blotter": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/blotter_continuous_sub_b_blend_gen40.parquet",
+    "canonical_blend_blotter": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/blotter_continuous_sub_b_blend_gen40.parquet",
+    "constituent_blotters": {
+      "26": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/blotter_continuous_s26_gen40.parquet",
+      "115": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/blotter_continuous_s115_gen40.parquet",
+      "655": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/blotter_continuous_s655_gen40.parquet"
+    },
+    "checkpoints": {
+      "chunk0_s26": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk0_s26_champion.pt",
+      "chunk0_s115": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk0_s115_champion.pt",
+      "chunk0_s655": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk0_s655_champion.pt",
+      "chunk1_s26": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk1_s26_champion.pt",
+      "chunk1_s115": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk1_s115_champion.pt",
+      "chunk1_s655": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk1_s655_champion.pt",
+      "chunk2_s26": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk2_s26_champion.pt",
+      "chunk2_s115": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk2_s115_champion.pt",
+      "chunk2_s655": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk2_s655_champion.pt",
+      "chunk3_s26": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk3_s26_champion.pt",
+      "chunk3_s115": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk3_s115_champion.pt",
+      "chunk3_s655": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk3_s655_champion.pt",
+      "chunk4_s26": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk4_s26_champion.pt",
+      "chunk4_s115": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk4_s115_champion.pt",
+      "chunk4_s655": "/content/drive/Othercomputers/My Computer/Files_win10/python/py311/stocks/notebooks_RLVR_v4/output/model_checkpoints/walk_forward_gen40_sub_b/model_chunk4_s655_champion.pt"
+    }
+  }
+}

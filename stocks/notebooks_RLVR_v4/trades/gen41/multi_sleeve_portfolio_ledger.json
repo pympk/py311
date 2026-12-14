@@ -1,0 +1,418 @@
+{
+  "active_sleeves": [
+    {
+      "entry_date": "2026-09-28",
+      "decision_date": "2026-09-25",
+      "positions": [
+        {
+          "Ticker": "SPY",
+          "Filled_Shares": 8,
+          "Fill_Price": 771.35,
+          "Executed_Dollars": 6170.8
+        },
+        {
+          "Ticker": "SOXL",
+          "Filled_Shares": 8,
+          "Fill_Price": 151.45,
+          "Executed_Dollars": 1211.6
+        },
+        {
+          "Ticker": "CIFR",
+          "Filled_Shares": 52,
+          "Fill_Price": 17.73,
+          "Executed_Dollars": 921.96
+        },
+        {
+          "Ticker": "CRDO",
+          "Filled_Shares": 4,
+          "Fill_Price": 210.97,
+          "Executed_Dollars": 843.88
+        },
+        {
+          "Ticker": "MRNA",
+          "Filled_Shares": 4,
+          "Fill_Price": 198.88,
+          "Executed_Dollars": 795.52
+        },
+        {
+          "Ticker": "NBIS",
+          "Filled_Shares": 3,
+          "Fill_Price": 237.33,
+          "Executed_Dollars": 711.99
+        },
+        {
+          "Ticker": "TSLL",
+          "Filled_Shares": 47,
+          "Fill_Price": 9.94,
+          "Executed_Dollars": 467.17999999999995
+        },
+        {
+          "Ticker": "IREN",
+          "Filled_Shares": 10,
+          "Fill_Price": 44.125,
+          "Executed_Dollars": 441.25
+        },
+        {
+          "Ticker": "DVN",
+          "Filled_Shares": 7,
+          "Fill_Price": 47.05,
+          "Executed_Dollars": 329.34999999999997
+        },
+        {
+          "Ticker": "NVT",
+          "Filled_Shares": 2,
+          "Fill_Price": 164.41,
+          "Executed_Dollars": 328.82
+        },
+        {
+          "Ticker": "MTCH",
+          "Filled_Shares": 8,
+          "Fill_Price": 40.55,
+          "Executed_Dollars": 324.4
+        },
+        {
+          "Ticker": "GLW",
+          "Filled_Shares": 2,
+          "Fill_Price": 156.74,
+          "Executed_Dollars": 313.48
+        },
+        {
+          "Ticker": "MRVL",
+          "Filled_Shares": 1,
+          "Fill_Price": 261.94,
+          "Executed_Dollars": 261.94
+        },
+        {
+          "Ticker": "AWK",
+          "Filled_Shares": 2,
+          "Fill_Price": 130.91,
+          "Executed_Dollars": 261.82
+        },
+        {
+          "Ticker": "CP",
+          "Filled_Shares": 3,
+          "Fill_Price": 86.91,
+          "Executed_Dollars": 260.73
+        },
+        {
+          "Ticker": "KHC",
+          "Filled_Shares": 11,
+          "Fill_Price": 23.63,
+          "Executed_Dollars": 259.93
+        },
+        {
+          "Ticker": "JAAA",
+          "Filled_Shares": 5,
+          "Fill_Price": 50.7,
+          "Executed_Dollars": 253.5
+        },
+        {
+          "Ticker": "CVX",
+          "Filled_Shares": 1,
+          "Fill_Price": 204.45,
+          "Executed_Dollars": 204.45
+        },
+        {
+          "Ticker": "VWO",
+          "Filled_Shares": 3,
+          "Fill_Price": 60.16,
+          "Executed_Dollars": 180.48
+        },
+        {
+          "Ticker": "VEU",
+          "Filled_Shares": 2,
+          "Fill_Price": 84.38,
+          "Executed_Dollars": 168.76
+        },
+        {
+          "Ticker": "SCHF",
+          "Filled_Shares": 6,
+          "Fill_Price": 27.92,
+          "Executed_Dollars": 167.52
+        },
+        {
+          "Ticker": "XLRE",
+          "Filled_Shares": 4,
+          "Fill_Price": 41.56,
+          "Executed_Dollars": 166.24
+        },
+        {
+          "Ticker": "IWR",
+          "Filled_Shares": 1,
+          "Fill_Price": 108.3,
+          "Executed_Dollars": 108.3
+        },
+        {
+          "Ticker": "URI",
+          "Filled_Shares": 0,
+          "Fill_Price": 1047.06,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "ETN",
+          "Filled_Shares": 0,
+          "Fill_Price": 439.98,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "ADI",
+          "Filled_Shares": 0,
+          "Fill_Price": 393.6,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "ARGX",
+          "Filled_Shares": 0,
+          "Fill_Price": 959.49,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "SNDK",
+          "Filled_Shares": 0,
+          "Fill_Price": 1777.8,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "CLH",
+          "Filled_Shares": 0,
+          "Fill_Price": 313.04,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "DELL",
+          "Filled_Shares": 0,
+          "Fill_Price": 562.89,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "MU",
+          "Filled_Shares": 0,
+          "Fill_Price": 1082.28,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "RGLD",
+          "Filled_Shares": 0,
+          "Fill_Price": 252.49,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "LITE",
+          "Filled_Shares": 0,
+          "Fill_Price": 941.65,
+          "Executed_Dollars": 0.0
+        }
+      ],
+      "total_cost": 15153.9,
+      "entry_slippage": 7.576950000000002
+    },
+    {
+      "entry_date": "2026-09-28",
+      "decision_date": "2026-09-25",
+      "positions": [
+        {
+          "Ticker": "SPY",
+          "Filled_Shares": 8,
+          "Fill_Price": 771.35,
+          "Executed_Dollars": 6170.8
+        },
+        {
+          "Ticker": "SOXL",
+          "Filled_Shares": 8,
+          "Fill_Price": 151.45,
+          "Executed_Dollars": 1211.6
+        },
+        {
+          "Ticker": "CIFR",
+          "Filled_Shares": 52,
+          "Fill_Price": 17.73,
+          "Executed_Dollars": 921.96
+        },
+        {
+          "Ticker": "CRDO",
+          "Filled_Shares": 4,
+          "Fill_Price": 210.97,
+          "Executed_Dollars": 843.88
+        },
+        {
+          "Ticker": "MRNA",
+          "Filled_Shares": 4,
+          "Fill_Price": 198.88,
+          "Executed_Dollars": 795.52
+        },
+        {
+          "Ticker": "NBIS",
+          "Filled_Shares": 3,
+          "Fill_Price": 237.33,
+          "Executed_Dollars": 711.99
+        },
+        {
+          "Ticker": "TSLL",
+          "Filled_Shares": 47,
+          "Fill_Price": 9.94,
+          "Executed_Dollars": 467.17999999999995
+        },
+        {
+          "Ticker": "IREN",
+          "Filled_Shares": 10,
+          "Fill_Price": 44.125,
+          "Executed_Dollars": 441.25
+        },
+        {
+          "Ticker": "DVN",
+          "Filled_Shares": 7,
+          "Fill_Price": 47.05,
+          "Executed_Dollars": 329.34999999999997
+        },
+        {
+          "Ticker": "NVT",
+          "Filled_Shares": 2,
+          "Fill_Price": 164.41,
+          "Executed_Dollars": 328.82
+        },
+        {
+          "Ticker": "MTCH",
+          "Filled_Shares": 8,
+          "Fill_Price": 40.55,
+          "Executed_Dollars": 324.4
+        },
+        {
+          "Ticker": "GLW",
+          "Filled_Shares": 2,
+          "Fill_Price": 156.74,
+          "Executed_Dollars": 313.48
+        },
+        {
+          "Ticker": "MRVL",
+          "Filled_Shares": 1,
+          "Fill_Price": 261.94,
+          "Executed_Dollars": 261.94
+        },
+        {
+          "Ticker": "AWK",
+          "Filled_Shares": 2,
+          "Fill_Price": 130.91,
+          "Executed_Dollars": 261.82
+        },
+        {
+          "Ticker": "CP",
+          "Filled_Shares": 3,
+          "Fill_Price": 86.91,
+          "Executed_Dollars": 260.73
+        },
+        {
+          "Ticker": "KHC",
+          "Filled_Shares": 11,
+          "Fill_Price": 23.63,
+          "Executed_Dollars": 259.93
+        },
+        {
+          "Ticker": "JAAA",
+          "Filled_Shares": 5,
+          "Fill_Price": 50.7,
+          "Executed_Dollars": 253.5
+        },
+        {
+          "Ticker": "CVX",
+          "Filled_Shares": 1,
+          "Fill_Price": 204.45,
+          "Executed_Dollars": 204.45
+        },
+        {
+          "Ticker": "VWO",
+          "Filled_Shares": 3,
+          "Fill_Price": 60.16,
+          "Executed_Dollars": 180.48
+        },
+        {
+          "Ticker": "VEU",
+          "Filled_Shares": 2,
+          "Fill_Price": 84.38,
+          "Executed_Dollars": 168.76
+        },
+        {
+          "Ticker": "SCHF",
+          "Filled_Shares": 6,
+          "Fill_Price": 27.92,
+          "Executed_Dollars": 167.52
+        },
+        {
+          "Ticker": "XLRE",
+          "Filled_Shares": 4,
+          "Fill_Price": 41.56,
+          "Executed_Dollars": 166.24
+        },
+        {
+          "Ticker": "IWR",
+          "Filled_Shares": 1,
+          "Fill_Price": 108.3,
+          "Executed_Dollars": 108.3
+        },
+        {
+          "Ticker": "URI",
+          "Filled_Shares": 0,
+          "Fill_Price": 1047.06,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "ETN",
+          "Filled_Shares": 0,
+          "Fill_Price": 439.98,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "ADI",
+          "Filled_Shares": 0,
+          "Fill_Price": 393.6,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "ARGX",
+          "Filled_Shares": 0,
+          "Fill_Price": 959.49,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "SNDK",
+          "Filled_Shares": 0,
+          "Fill_Price": 1777.8,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "CLH",
+          "Filled_Shares": 0,
+          "Fill_Price": 313.04,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "DELL",
+          "Filled_Shares": 0,
+          "Fill_Price": 562.89,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "MU",
+          "Filled_Shares": 0,
+          "Fill_Price": 1082.28,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "RGLD",
+          "Filled_Shares": 0,
+          "Fill_Price": 252.49,
+          "Executed_Dollars": 0.0
+        },
+        {
+          "Ticker": "LITE",
+          "Filled_Shares": 0,
+          "Fill_Price": 941.65,
+          "Executed_Dollars": 0.0
+        }
+      ],
+      "total_cost": 15153.9,
+      "entry_slippage": 7.576950000000002
+    }
+  ],
+  "liquidated_history": [],
+  "residual_cash_pool": 9692.119999999999
+}

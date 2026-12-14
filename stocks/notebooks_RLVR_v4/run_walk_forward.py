@@ -1,27 +1,38 @@
 """
 Walk-Forward Multi-Seed Ex-Post Blend Engine Orchestrator (Chunks 0..4).
-Executes expanding walk-forward fine-tuning, native constituent seed training,
-and mathematically rigorous ex-post capital ensembling.
+Executes expanding walk-forward fine-tuning under Quant-GRPO (Group Relative Policy Optimization).
+Decoupled: Zero critic parameters, zero value bootstrapping, zero GAE temporal discounting.
 Strict Invariant: Zero inter-generation model migration. Each generation trains native weights.
 """
+
+import os
+
+# Strict Intra-Machine Thread Locking Protocol (Must precede numpy/torch imports)
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+os.environ["NUMEXPR_NUM_THREADS"] = "1"
+os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 
 import argparse
 import copy
 from datetime import datetime, timezone
 import gc
 import json
-import os
 from pathlib import Path
+import platform
 import random
 import shutil
 import sys
 import time
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
 import torch
-from typing import Any, Dict, Optional, Tuple, List
 
+from core.oracle import VectorizedGroupSleeveOracle
 from core.paths import LOCAL_DATA_DIR, OUTPUT_DIR
 from core.quant import QuantUtils
 from core.settings import CacheConfig, TradingConfig
@@ -29,19 +40,22 @@ from data_pipeline.loader import load_processed_data
 from data_pipeline.utils import get_master_trading_calendar
 from rl_discovery.adapter import (
     ObservationScaler,
-    RLVRGymEnv,
     make_eval_env,
     make_stratified_train_envs,
+    sync_vector_env_scalers,
 )
 from rl_discovery.agent import AbsoluteZeroAgent
-from rl_discovery.trainer import PPOTrainer, RolloutBuffer
-from rl_discovery.validator import AgentEvaluator
+from rl_discovery.trainer import GRPORolloutBuffer, GRPOTrainer
+from rl_discovery.validator import (
+    AgentEvaluator,
+    assert_chunk_split_invariants,
+    build_purged_oos_val_split,
+    evaluate_purged_val_blocks,
+)
 
 # =============================================================================
 # WALK-FORWARD HORIZON DEFINITION CONTRACT (CHUNKS 0..4)
 # =============================================================================
-# Invariant: Fixed 1-year annual deployment strides for Chunks 0..3 (~250-252d).
-# Terminal fold (Chunk 4) dynamically anchors deploy_end to trading_calendar.max().
 CHUNK_SPECS = [
     {
         "chunk_id": 0,
@@ -54,11 +68,10 @@ CHUNK_SPECS = [
         "is_base": True,
         "epochs": 90,
         "warmup_epochs": 25,
-        "min_epochs": 70,
+        "min_epochs": 90,
         "patience": 30,
         "lr": 2.0e-4,
-        "critic_lr": 8.0e-4,
-        "kl_anchor_coef": 0.0,
+        "kl_ref_coef": 0.0,
         "stratified_sampling": False,
     },
     {
@@ -75,8 +88,7 @@ CHUNK_SPECS = [
         "min_epochs": 15,
         "patience": 15,
         "lr": 2.0e-5,
-        "critic_lr": 8.0e-5,
-        "kl_anchor_coef": 0.05,
+        "kl_ref_coef": 0.05,
         "stratified_sampling": True,
     },
     {
@@ -93,8 +105,7 @@ CHUNK_SPECS = [
         "min_epochs": 15,
         "patience": 15,
         "lr": 2.0e-5,
-        "critic_lr": 8.0e-5,
-        "kl_anchor_coef": 0.05,
+        "kl_ref_coef": 0.05,
         "stratified_sampling": True,
     },
     {
@@ -111,8 +122,7 @@ CHUNK_SPECS = [
         "min_epochs": 15,
         "patience": 15,
         "lr": 2.0e-5,
-        "critic_lr": 8.0e-5,
-        "kl_anchor_coef": 0.05,
+        "kl_ref_coef": 0.05,
         "stratified_sampling": True,
     },
     {
@@ -129,16 +139,54 @@ CHUNK_SPECS = [
         "min_epochs": 15,
         "patience": 15,
         "lr": 2.0e-5,
-        "critic_lr": 8.0e-5,
-        "kl_anchor_coef": 0.05,
+        "kl_ref_coef": 0.05,
         "stratified_sampling": True,
     },
 ]
 
 
+def get_cpu_type() -> str:
+    """Extracts CPU vendor string (e.g., 'AuthenticAMD', 'GenuineIntel') cross-platform."""
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.exists():
+        try:
+            with open(cpuinfo, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if line.strip().startswith("vendor_id"):
+                        return line.split(":", 1)[1].strip()
+        except Exception:
+            pass
+    proc_id = os.environ.get("PROCESSOR_IDENTIFIER", "")
+    if "AuthenticAMD" in proc_id or "AMD" in proc_id:
+        return "AuthenticAMD"
+    if "GenuineIntel" in proc_id or "Intel" in proc_id:
+        return "GenuineIntel"
+    return platform.processor() or "Unknown"
+
+
+def get_cpu_model() -> str:
+    """Extracts CPU model name (e.g., 'AMD EPYC 7B12', 'Intel Xeon...') cross-platform."""
+    cpuinfo = Path("/proc/cpuinfo")
+    if cpuinfo.exists():
+        try:
+            with open(cpuinfo, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if line.strip().startswith("model name"):
+                        return line.split(":", 1)[1].strip()
+        except Exception:
+            pass
+    return platform.processor() or "Unknown"
+
+
 def set_seed(seed: int) -> None:
     os.environ["PYTHONHASHSEED"] = str(seed)
     os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+    os.environ["OMP_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+    os.environ["NUMEXPR_NUM_THREADS"] = "1"
+
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -147,9 +195,18 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
+    torch.set_num_threads(1)
+
     try:
         torch.use_deterministic_algorithms(True, warn_only=True)
     except Exception:
+        pass
+
+    try:
+        import threadpoolctl
+
+        threadpoolctl.threadpool_limits(1)
+    except ImportError:
         pass
 
 
@@ -161,20 +218,19 @@ def train_single_seed_chunk(
     simple_ret_matrix: pd.DataFrame,
     macro_df: pd.DataFrame,
     cal_train: pd.DatetimeIndex,
-    cal_val: pd.DatetimeIndex,
+    cal_val: Union[pd.DatetimeIndex, List[pd.DatetimeIndex]],
     hist_cutoff_idx: Optional[int],
     prior_checkpoint_path: Optional[Path],
     device: torch.device,
     checkpoint_dir: Path,
-    generation: int = 21,
+    generation: int = 40,
     force_retrain: bool = False,
+    beta_matrix: Optional[pd.DataFrame] = None,
+    valid_segments: Optional[List[Tuple[int, int]]] = None,
 ) -> Tuple[Path, Dict[str, Any]]:
     chunk_id = chunk_spec["chunk_id"]
     best_checkpoint_path = checkpoint_dir / f"model_chunk{chunk_id}_s{seed}_champion.pt"
 
-    # =========================================================================
-    # RESUME CACHE (STRICTLY ISOLATED TO CURRENT GENERATION CHECKPOINTS)
-    # =========================================================================
     if not force_retrain and best_checkpoint_path.exists():
         print(
             f"      ⏩ [CACHE HIT] Checkpoint exists: {best_checkpoint_path.name}. Skipping training."
@@ -189,8 +245,10 @@ def train_single_seed_chunk(
     action_dim = feature_cube.shape[1] + 4
 
     agent = AbsoluteZeroAgent(obs_dim=obs_dim, action_dim=action_dim).to(device)
-    anchor_agent: Optional[AbsoluteZeroAgent] = None
+    ref_agent: Optional[AbsoluteZeroAgent] = None
     initial_scaler_state: Optional[Dict[str, Any]] = None
+
+    kl_ref_coef = float(chunk_spec.get("kl_ref_coef", 0.0))
 
     if prior_checkpoint_path is not None and prior_checkpoint_path.exists():
         print(f"      [Warm-Start] Loading prior weights: {prior_checkpoint_path.name}")
@@ -200,21 +258,22 @@ def train_single_seed_chunk(
         agent.load_state_dict(payload["model_state_dict"])
         initial_scaler_state = payload.get("scaler_state", None)
 
-        if chunk_spec["kl_anchor_coef"] > 0.0:
-            anchor_agent = AbsoluteZeroAgent(obs_dim=obs_dim, action_dim=action_dim).to(
+        if kl_ref_coef > 0.0:
+            ref_agent = AbsoluteZeroAgent(obs_dim=obs_dim, action_dim=action_dim).to(
                 device
             )
-            anchor_agent.load_state_dict(payload["model_state_dict"])
-            anchor_agent.eval()
-            for p in anchor_agent.parameters():
+            ref_agent.load_state_dict(payload["model_state_dict"])
+            ref_agent.eval()
+            for p in ref_agent.parameters():
                 p.requires_grad = False
             print(
-                f"      [Behavioral Anchor] Initialized from prior chunk with beta={chunk_spec['kl_anchor_coef']}"
+                f"      [Behavioral Anchor] Initialized reference agent with kl_ref_coef={kl_ref_coef}"
             )
 
     num_envs = getattr(config, "num_envs", 8)
     num_steps = getattr(config, "num_steps", 512)
     mini_batch_size = getattr(config, "mini_batch_size", 256)
+    group_size = getattr(config, "group_size", 8)
 
     envs = make_stratified_train_envs(
         feature_cube=feature_cube,
@@ -227,38 +286,38 @@ def train_single_seed_chunk(
         hist_cutoff_idx=hist_cutoff_idx,
         initial_scaler_state=initial_scaler_state,
         seed=seed,
+        beta_matrix=beta_matrix,
+        valid_segments=valid_segments,
     )
 
-    gym_val = make_eval_env(
-        feature_cube=feature_cube,
-        simple_ret_matrix=simple_ret_matrix,
-        calendar=cal_val,
-        macro_df=macro_df,
-        config=config,
-        scaler_state=initial_scaler_state,
-        seed=seed,
-    )
+    synced_scaler_state: Dict[str, Any] = envs.get_attr("scaler")[0].get_state()
 
-    trainer = PPOTrainer(
+    val_calendars = cal_val if isinstance(cal_val, list) else [cal_val]
+
+    trainer = GRPOTrainer(
         agent=agent,
         lr=chunk_spec["lr"],
-        critic_lr=chunk_spec["critic_lr"],
         clip_coef=config.clip_coef,
-        clip_vloss=True,
         ent_coef=config.entropy_coef_start,
-        anchor_agent=anchor_agent,
-        kl_anchor_coef=chunk_spec["kl_anchor_coef"],
+        ref_agent=ref_agent,
+        kl_ref_coef=kl_ref_coef,
         seed=seed,
     )
 
-    buffer = RolloutBuffer(
+    buffer = GRPORolloutBuffer(
         num_steps=num_steps,
-        num_envs=num_envs,
+        group_size=group_size,
         obs_dim=obs_dim,
         action_dim=action_dim,
+        num_envs=num_envs,
         device=device,
-        gamma=config.gamma,
-        gae_lambda=config.gae_lambda,
+    )
+
+    oracle = VectorizedGroupSleeveOracle(
+        config=config,
+        simple_ret_matrix=simple_ret_matrix,
+        calendar=cal_train,
+        beta_matrix=beta_matrix,
     )
 
     best_fitness = -np.inf
@@ -275,61 +334,122 @@ def train_single_seed_chunk(
         **chunk_spec,
         "holding_period": config.holding_period,
         "benchmark": config.benchmark,
-        "gamma": config.gamma,
     }
 
-    # Embedded Convergence Telemetry Recorder
     history: Dict[str, List[Any]] = {
         "epoch": [],
         "total_loss": [],
         "policy_loss": [],
-        "value_loss": [],
         "entropy": [],
         "approx_kl": [],
         "clip_fraction": [],
-        "explained_variance": [],
+        "ref_kl": [],
         "avg_reward": [],
         "step_reward": [],
+        "group_advantage_mean": [],
+        "group_advantage_std": [],
+        "tournament_return_std": [],
         "val_fitness": [],
         "val_sharpe": [],
         "val_excess": [],
         "val_ir": [],
+        "val_beta": [],
+        "val_res_excess": [],
+        "val_res_ir": [],
     }
 
     for epoch in range(total_epochs):
         t_epoch_start = time.time()
         obs, _ = envs.reset()
         epoch_rewards = []
+        epoch_spreads = []
 
         for step in range(num_steps):
             obs_tensor = torch.tensor(obs, dtype=torch.float32, device=device)
             with torch.no_grad():
-                action, logprob, _, value = agent.get_action_and_value(obs_tensor)
+                actions, logprobs = agent.sample_group_actions(
+                    obs_tensor, group_size=group_size
+                )
 
-            next_obs, rewards, terminations, truncations, _ = envs.step(
-                action.cpu().numpy()
+            # Temporal Leakage Tripwire: observation date strictly precedes T+1 execution
+            raw_env_0 = envs.envs[0]
+            sub_env_0: Any = getattr(
+                raw_env_0, "env", getattr(raw_env_0, "unwrapped", raw_env_0)
             )
-            scaled_rewards = rewards * 25.0
+            curr_idx_0 = getattr(
+                sub_env_0, "current_date_idx", getattr(sub_env_0, "current_idx", None)
+            )
+            if (
+                curr_idx_0 is not None
+                and hasattr(sub_env_0, "calendar")
+                and (curr_idx_0 + 1) < len(sub_env_0.calendar)
+            ):
+                obs_date = sub_env_0.calendar[curr_idx_0]
+                holding_start_date = sub_env_0.calendar[curr_idx_0 + 1]
+                assert obs_date < holding_start_date, (
+                    f"🚨 Temporal Leakage Tripwire: Observation date {obs_date} "
+                    f"must be strictly before holding execution date {holding_start_date}."
+                )
+
+            # Pre-step observation extraction for hermetic date alignment
+            group_rewards = torch.zeros((num_envs, group_size), device=device)
+            for env_i in range(num_envs):
+                raw_worker_env = envs.envs[env_i]
+                sub_env: Any = getattr(
+                    raw_worker_env,
+                    "env",
+                    getattr(raw_worker_env, "unwrapped", raw_worker_env),
+                )
+                obs_dict = sub_env._get_observation()
+                ensemble_t = obs_dict["ensemble"]
+
+                date_val = obs_dict.get("date", None)
+                if date_val is None or date_val == pd.Timestamp.min:
+                    curr_idx = getattr(
+                        sub_env,
+                        "current_date_idx",
+                        getattr(sub_env, "current_idx", None),
+                    )
+                    if curr_idx is not None and hasattr(sub_env, "calendar"):
+                        date_val = sub_env.calendar[curr_idx]
+
+                if date_val is None or pd.isna(date_val):
+                    raise ValueError(
+                        f"Worker {env_i} could not resolve current decision date"
+                    )
+                date_ts = pd.Timestamp(date_val)
+                res = oracle.evaluate_group_by_date(
+                    ensemble=ensemble_t,
+                    actions=actions[env_i],
+                    date=date_ts,
+                )
+                group_rewards[env_i] = torch.tensor(
+                    res.rewards, dtype=torch.float32, device=device
+                )
+
+            primary_actions = actions[:, 0, :].cpu().numpy()
+            next_obs, step_rewards, terminations, truncations, infos = envs.step(
+                primary_actions
+            )
+
+            mu_G = group_rewards.mean(dim=-1, keepdim=True)
+            sigma_G = group_rewards.std(dim=-1, keepdim=True)
+            epoch_spreads.append(float(sigma_G.mean().item()))
+            group_adv = torch.where(
+                sigma_G > 1e-8,
+                (group_rewards - mu_G) / (sigma_G + 1e-8),
+                torch.zeros_like(group_rewards),
+            )
 
             buffer.add(
                 obs=obs,
-                action=action,
-                logprob=logprob,
-                reward=scaled_rewards,
-                value=value,
-                terminations=terminations,
-                truncations=truncations,
+                actions=actions,
+                logprobs=logprobs,
+                advantages=group_adv,
+                rewards=group_rewards,
             )
-            epoch_rewards.append(float(np.mean(rewards)))
+            epoch_rewards.append(float(np.mean(step_rewards)))
             obs = next_obs
-
-        obs_tensor = torch.tensor(obs, dtype=torch.float32, device=device)
-        next_term_tensor = torch.tensor(
-            terminations, dtype=torch.float32, device=device
-        )
-        with torch.no_grad():
-            next_values = agent.get_value(obs_tensor)
-        buffer.compute_advantages(next_values, next_termination=next_term_tensor)
 
         trainer.update_schedules(
             current_epoch=epoch + 1,
@@ -338,50 +458,68 @@ def train_single_seed_chunk(
             ent_end=config.entropy_coef_end,
         )
 
+        update_epochs = int(config.grpo_epochs)
         diag = trainer.update(
             buffer=buffer,
-            update_epochs=config.ppo_epochs,
+            update_epochs=update_epochs,
             mini_batch_size=mini_batch_size,
-            stratified_sampling=chunk_spec["stratified_sampling"],
+            stratified_sampling=chunk_spec.get("stratified_sampling", False),
         )
-        buffer.step = 0
+        buffer.reset()
 
-        train_scaler = envs.get_attr("scaler")[0]
-        gym_val.scaler.load_state(train_scaler)
-        val_res = AgentEvaluator.evaluate(agent, gym_val, device=device)
-
-        raw_fitness = QuantUtils.compute_composite_fitness(
-            excess_return=val_res["excess_return"],
-            information_ratio=val_res["information_ratio"],
+        synced_scaler_state = sync_vector_env_scalers(envs, synced_scaler_state)
+        val_res = evaluate_purged_val_blocks(
+            agent=agent,
+            feature_cube=feature_cube,
+            simple_ret_matrix=simple_ret_matrix,
+            macro_df=macro_df,
+            config=config,
+            scaler_state=synced_scaler_state,
+            val_calendars=val_calendars,
+            seed=seed,
+            beta_matrix=beta_matrix,
+            device=device,
         )
-        fitness = float(raw_fitness) if np.isfinite(raw_fitness) else -999.0
+
+        raw_fitness = float(val_res["val_fitness"])
+        fitness = raw_fitness if np.isfinite(raw_fitness) else -999.0
 
         ep_idx = epoch + 1
         mean_rew = float(np.mean(epoch_rewards)) if epoch_rewards else 0.0
-        tot_l = float(diag.get("total_loss", diag.get("loss", 0.0)))
-        pol_l = float(diag.get("policy_loss", diag.get("pg_loss", 0.0)))
-        val_l = float(diag.get("value_loss", diag.get("v_loss", 0.0)))
-        ent_v = float(diag.get("entropy", diag.get("ent_loss", 0.0)))
-        kl_v = float(diag.get("approx_kl", diag.get("kl", 0.0)))
-        clip_v = float(
-            diag.get("clip_fraction", diag.get("clipfrac", diag.get("clip_frac", 0.0)))
+        tot_l = float(diag.get("total_loss", 0.0))
+        pol_l = float(diag.get("policy_loss", 0.0))
+        ent_v = float(diag.get("entropy", 0.0))
+        kl_v = float(diag.get("approx_kl", 0.0))
+        clip_v = float(diag.get("clip_fraction", 0.0))
+        ref_kl_v = float(diag.get("ref_kl", 0.0))
+        adv_mean = float(diag.get("group_advantage_mean", 0.0))
+        adv_std = float(diag.get("group_advantage_std", 1.0))
+        tourn_std = float(
+            diag.get(
+                "tournament_return_std",
+                np.mean(epoch_spreads) if epoch_spreads else 0.0,
+            )
         )
-        ev_v = float(diag.get("explained_variance", 0.0))
 
         history["epoch"].append(ep_idx)
         history["total_loss"].append(tot_l)
         history["policy_loss"].append(pol_l)
-        history["value_loss"].append(val_l)
         history["entropy"].append(ent_v)
         history["approx_kl"].append(kl_v)
         history["clip_fraction"].append(clip_v)
-        history["explained_variance"].append(ev_v)
+        history["ref_kl"].append(ref_kl_v)
         history["avg_reward"].append(mean_rew)
         history["step_reward"].append(mean_rew)
+        history["group_advantage_mean"].append(adv_mean)
+        history["group_advantage_std"].append(adv_std)
+        history["tournament_return_std"].append(tourn_std)
         history["val_fitness"].append(fitness)
         history["val_sharpe"].append(float(val_res["sharpe_ratio"]))
         history["val_excess"].append(float(val_res["excess_return"]))
         history["val_ir"].append(float(val_res["information_ratio"]))
+        history["val_beta"].append(float(val_res["val_beta"]))
+        history["val_res_excess"].append(float(val_res["res_excess_return"]))
+        history["val_res_ir"].append(float(val_res["res_information_ratio"]))
 
         is_warmup = (epoch + 1) <= warmup_epochs
         t_epoch_sec = time.time() - t_epoch_start
@@ -391,9 +529,9 @@ def train_single_seed_chunk(
             best_fitness = fitness
             patience_counter = 0
             best_scaler_state = {
-                "mean": train_scaler.mean.copy(),
-                "var": train_scaler.var.copy(),
-                "count": train_scaler.count,
+                "mean": synced_scaler_state["mean"].copy(),
+                "var": synced_scaler_state["var"].copy(),
+                "count": float(synced_scaler_state["count"]),
             }
             torch.save(
                 {
@@ -403,6 +541,9 @@ def train_single_seed_chunk(
                     "val_sharpe": val_res["sharpe_ratio"],
                     "val_excess": val_res["excess_return"],
                     "val_ir": val_res["information_ratio"],
+                    "val_beta": val_res["val_beta"],
+                    "val_res_excess": val_res["res_excess_return"],
+                    "val_res_ir": val_res["res_information_ratio"],
                     "epoch": epoch + 1,
                     "seed": seed,
                     "chunk_id": chunk_id,
@@ -423,10 +564,13 @@ def train_single_seed_chunk(
         print(
             f"      [Chunk {chunk_id}|s{seed}] Ep {epoch+1:02d}/{total_epochs:02d} | "
             f"Rew: {mean_rew:+.4f} | "
+            f"Sprd: {tourn_std*10000:.1f}bps | "
             f"Loss: {tot_l:.4f} | "
-            f"EV: {ev_v:.3f} | "
+            f"RefKL: {ref_kl_v:.4f} | "
             f"Val Sh: {val_res['sharpe_ratio']:.3f} | "
-            f"Excess: {val_res['excess_return']*100:+.2f}% | "
+            f"Exc: {val_res['excess_return']*100:+.2f}% | "
+            f"ResA: {val_res['res_excess_return']*100:+.2f}% | "
+            f"vB: {val_res['val_beta']:.2f} | "
             f"{t_epoch_sec:.1f}s | {warmup_tag}{new_best_flag}"
         )
 
@@ -476,7 +620,7 @@ def train_single_seed_chunk(
             )
 
     envs.close()
-    del envs, gym_val, buffer, trainer
+    del envs, buffer, trainer
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -553,13 +697,15 @@ def synthesize_ex_post_blend(
     blend_df["agent_equity"] = p_curve
     blend_df["bm_equity"] = bm_curve
     blend_df["alpha_equity"] = alpha_curve
-
     numeric_cols = [
         "weight_active",
         "weight_benchmark",
         "weight_cash",
         "equity_exposure",
         "active_tilt",
+        "basket_beta",
+        "candidate_beta",
+        "w_active_max",
         "gross_stock_daily_simple_ret",
         "gross_daily_simple_ret",
         "slippage_daily_simple_loss",
@@ -629,6 +775,590 @@ def compute_institutional_metrics(df_blotter: pd.DataFrame) -> Dict[str, float]:
     }
 
 
+def compute_institutional_scorecard(
+    df_blend: pd.DataFrame,
+    seed_blotters: Dict[int, pd.DataFrame],
+    seeds: Optional[List[int]] = None,
+) -> Dict[str, Any]:
+    """Single source of truth for institutional metrics, 5-gate audit, and verdict."""
+    active_seeds = list(seeds) if seeds is not None else sorted(seed_blotters.keys())
+    seed_metrics: Dict[int, Dict[str, float]] = {
+        s: compute_institutional_metrics(seed_blotters[s]) for s in active_seeds
+    }
+    blend_metrics = compute_institutional_metrics(df_blend)
+
+    constituent_sharpes = [seed_metrics[s]["sharpe_ratio"] for s in active_seeds]
+    seed_sharpe_std = (
+        float(np.std(constituent_sharpes, ddof=1))
+        if len(constituent_sharpes) > 1
+        else 0.0
+    )
+
+    constituent_vols = [
+        float(
+            np.std(
+                seed_blotters[s]["net_daily_simple_ret"].to_numpy(dtype=float),
+                ddof=1,
+            )
+        )
+        for s in active_seeds
+        if len(seed_blotters[s]) > 1
+    ]
+    mean_constituent_vol = float(np.mean(constituent_vols)) if constituent_vols else 0.0
+    blend_vol = (
+        float(np.std(df_blend["net_daily_simple_ret"].to_numpy(dtype=float), ddof=1))
+        if len(df_blend) > 1
+        else 0.0
+    )
+    div_ratio = (
+        float(mean_constituent_vol / blend_vol)
+        if constituent_vols and blend_vol > 1e-8
+        else 1.0
+    )
+
+    gate_consistency = (
+        (seed_sharpe_std <= 0.150) if len(constituent_sharpes) > 1 else False
+    )
+    gate_ir = blend_metrics["information_ratio"] >= 0.500
+    gate_mdd = blend_metrics["max_drawdown"] >= -0.250
+    gate_beta = 0.900 <= blend_metrics["beta"] <= 1.250
+    gate_div = div_ratio >= 1.050
+
+    scorecard = {
+        "gate_multi_seed_consistency": {
+            "pass": bool(gate_consistency),
+            "cand_sharpe_std": seed_sharpe_std,
+            "threshold": 0.150,
+        },
+        "gate_information_ratio": {
+            "pass": bool(gate_ir),
+            "cand_ir": blend_metrics["information_ratio"],
+            "threshold": 0.500,
+        },
+        "gate_drawdown_defense": {
+            "pass": bool(gate_mdd),
+            "cand_mdd": blend_metrics["max_drawdown"],
+            "threshold": -0.250,
+        },
+        "gate_beta_discipline": {
+            "pass": bool(gate_beta),
+            "cand_beta": blend_metrics["beta"],
+            "corridor": [0.900, 1.250],
+        },
+        "gate_ensemble_synergy": {
+            "pass": bool(gate_div),
+            "div_ratio": div_ratio,
+            "threshold": 1.050,
+        },
+    }
+
+    gates_passed = (
+        int(gate_consistency)
+        + int(gate_ir)
+        + int(gate_mdd)
+        + int(gate_beta)
+        + int(gate_div)
+    )
+    if gates_passed == 5:
+        verdict = "CONFIRMED"
+    elif not gate_ir and not gate_consistency:
+        verdict = "REFUTED"
+    else:
+        verdict = "INCONCLUSIVE"
+
+    return {
+        "verdict": verdict,
+        "gates_passed": gates_passed,
+        "scorecard": scorecard,
+        "blend_metrics": blend_metrics,
+        "seed_metrics": seed_metrics,
+        "diversification_ratio": div_ratio,
+        "seed_sharpe_std": seed_sharpe_std,
+    }
+
+
+def merge_frozen_c0_per_seed(
+    merged_per_seed: Dict[str, Any],
+    compact: bool = False,
+) -> Dict[str, Any]:
+    """Synthesizes multi-seed Frozen-C0 blend counterfactual metrics from per-seed records."""
+    if not merged_per_seed:
+        return {}
+
+    wf_list = [
+        np.asarray(v["wf_net_rets"], dtype=float)
+        for v in merged_per_seed.values()
+        if v.get("wf_net_rets")
+    ]
+    c0_list = [
+        np.asarray(v["c0_net_rets"], dtype=float)
+        for v in merged_per_seed.values()
+        if v.get("c0_net_rets")
+    ]
+    bm_list = [
+        np.asarray(v["bm_net_rets"], dtype=float)
+        for v in merged_per_seed.values()
+        if v.get("bm_net_rets")
+    ]
+
+    per_seed_out = (
+        {
+            sk: {
+                "ir_wf": sv["ir_wf"],
+                "ir_c0": sv["ir_c0"],
+                "delta_ir_adapt": sv["delta_ir_adapt"],
+                "act_cos_drift": sv["act_cos_drift"],
+                "jaccard_c0_vs_wf": sv["jaccard_c0_vs_wf"],
+            }
+            for sk, sv in merged_per_seed.items()
+        }
+        if compact
+        else merged_per_seed
+    )
+
+    out: Dict[str, Any] = {
+        "mean_seed_delta_ir_adapt": float(
+            np.mean([v["delta_ir_adapt"] for v in merged_per_seed.values()])
+        ),
+        "mean_act_cos_drift": float(
+            np.mean([v.get("act_cos_drift", 0.0) for v in merged_per_seed.values()])
+        ),
+        "mean_jaccard_c0_vs_wf": float(
+            np.mean([v.get("jaccard_c0_vs_wf", 1.0) for v in merged_per_seed.values()])
+        ),
+        "per_seed": per_seed_out,
+    }
+
+    if wf_list and len(wf_list) == len(c0_list) and bm_list:
+        bm_arr = bm_list[0]
+        wf_df = pd.DataFrame(
+            {
+                "net_daily_simple_ret": np.mean(np.stack(wf_list, axis=0), axis=0),
+                "bm_daily_simple_ret": bm_arr,
+            }
+        )
+        wf_df["agent_equity"] = np.cumprod(1.0 + wf_df["net_daily_simple_ret"])
+        wf_df["bm_equity"] = np.cumprod(1.0 + wf_df["bm_daily_simple_ret"])
+
+        c0_df = pd.DataFrame(
+            {
+                "net_daily_simple_ret": np.mean(np.stack(c0_list, axis=0), axis=0),
+                "bm_daily_simple_ret": bm_arr,
+            }
+        )
+        c0_df["agent_equity"] = np.cumprod(1.0 + c0_df["net_daily_simple_ret"])
+        c0_df["bm_equity"] = np.cumprod(1.0 + c0_df["bm_daily_simple_ret"])
+
+        m_wf = compute_institutional_metrics(wf_df)
+        m_c0 = compute_institutional_metrics(c0_df)
+        out.update(
+            {
+                "sessions": int(len(bm_arr)),
+                "blend_ir_wf": float(m_wf["information_ratio"]),
+                "blend_ir_c0": float(m_c0["information_ratio"]),
+                "blend_delta_ir_adapt": float(
+                    m_wf["information_ratio"] - m_c0["information_ratio"]
+                ),
+            }
+        )
+
+    return out
+
+
+DEV_OOS_MAX_CHUNK = 2
+DEV_OOS_END_DATE = "2025-03-24"
+
+
+def _cosine_similarity(v1: np.ndarray, v2: np.ndarray) -> float:
+    n1 = float(np.linalg.norm(v1))
+    n2 = float(np.linalg.norm(v2))
+    if n1 <= 1e-12 or n2 <= 1e-12:
+        return 0.0
+    return float(np.dot(v1, v2) / (n1 * n2))
+
+
+def _flatten_actor_mean(state_dict: Dict[str, Any]) -> np.ndarray:
+    parts = [
+        v.detach().cpu().numpy().ravel()
+        for k, v in state_dict.items()
+        if str(k).startswith("actor_mean.") and torch.is_tensor(v)
+    ]
+    return np.concatenate(parts) if parts else np.array([], dtype=np.float32)
+
+
+def _filter_dev_oos_blotter(
+    df_blotter: pd.DataFrame, dev_oos_end: str = DEV_OOS_END_DATE
+) -> pd.DataFrame:
+    if df_blotter.empty or "date" not in df_blotter.columns:
+        return df_blotter.iloc[0:0].copy()
+    dates = pd.to_datetime(df_blotter["date"])
+    mask = dates <= pd.Timestamp(dev_oos_end)
+    return df_blotter.loc[mask].reset_index(drop=True)
+
+
+def evaluate_frozen_c0_counterfactual(
+    seeds: List[int],
+    checkpoint_paths: Dict[str, Path],
+    seed_chunk_blotters: Dict[int, List[List[Dict[str, Any]]]],
+    chunk_specs: List[Dict[str, Any]],
+    trading_calendar: pd.DatetimeIndex,
+    feature_cube: pd.DataFrame,
+    simple_ret_matrix: pd.DataFrame,
+    macro_df: pd.DataFrame,
+    config: TradingConfig,
+    beta_matrix: Optional[pd.DataFrame],
+    obs_dim: int,
+    action_dim: int,
+    device: torch.device,
+    dev_oos_end: str = DEV_OOS_END_DATE,
+) -> Dict[str, Any]:
+    """Evaluates Chunk 0 frozen policy across Dev-OOS Chunks 1..2 against WF Chunks 1..2."""
+    dev_end_ts = pd.Timestamp(dev_oos_end)
+    adapt_chunks = [
+        c for c in chunk_specs if 1 <= int(c["chunk_id"]) <= DEV_OOS_MAX_CHUNK
+    ]
+    if not adapt_chunks:
+        return {}
+
+    per_seed: Dict[str, Any] = {}
+    wf_rets_map: Dict[int, np.ndarray] = {}
+    c0_rets_map: Dict[int, np.ndarray] = {}
+    bm_rets_ref: Optional[np.ndarray] = None
+
+    for s in seeds:
+        c0_path = checkpoint_paths.get(f"chunk0_s{s}")
+        if c0_path is None or not Path(c0_path).exists():
+            continue
+
+        pl0 = torch.load(c0_path, map_location=device, weights_only=False)
+        agent0 = AbsoluteZeroAgent(obs_dim=obs_dim, action_dim=action_dim).to(device)
+        agent0.load_state_dict(pl0["model_state_dict"])
+        agent0.eval()
+        c0_scaler = pl0.get("scaler_state")
+
+        c0_blotters: List[List[Dict[str, Any]]] = []
+        wf_blotters: List[List[Dict[str, Any]]] = []
+
+        for chunk in adapt_chunks:
+            cid = int(chunk["chunk_id"])
+            d_start = pd.Timestamp(chunk["deploy_start"])
+            d_end = (
+                pd.Timestamp(chunk["deploy_end"])
+                if chunk["deploy_end"] is not None
+                else trading_calendar.max()
+            )
+            d_end = min(d_end, dev_end_ts)
+            cal_deploy = trading_calendar[
+                (trading_calendar >= d_start) & (trading_calendar <= d_end)
+            ]
+            if len(cal_deploy) == 0:
+                continue
+
+            eval_env = make_eval_env(
+                feature_cube=feature_cube,
+                simple_ret_matrix=simple_ret_matrix,
+                calendar=cal_deploy,
+                macro_df=macro_df,
+                config=config,
+                scaler_state=c0_scaler,
+                seed=s,
+                beta_matrix=beta_matrix,
+            )
+            res_c0 = AgentEvaluator.evaluate(
+                agent0, eval_env, device=device, detailed_log=True
+            )
+            c0_blotters.append(res_c0["blotter"])
+            if cid < len(seed_chunk_blotters.get(s, [])):
+                wf_blotters.append(seed_chunk_blotters[s][cid])
+
+        if not c0_blotters or len(wf_blotters) != len(c0_blotters):
+            continue
+
+        df_c0 = _filter_dev_oos_blotter(
+            stitch_continuous_blotters(c0_blotters), dev_oos_end=dev_oos_end
+        )
+        df_wf = _filter_dev_oos_blotter(
+            stitch_continuous_blotters(wf_blotters), dev_oos_end=dev_oos_end
+        )
+        if df_c0.empty or len(df_c0) != len(df_wf):
+            continue
+
+        m_c0 = compute_institutional_metrics(df_c0)
+        m_wf = compute_institutional_metrics(df_wf)
+        act_drifts = []
+        if "raw_actions" in df_wf.columns and "raw_actions" in df_c0.columns:
+            a_wf = np.stack(df_wf["raw_actions"].to_list(), axis=0)
+            a_c0 = np.stack(df_c0["raw_actions"].to_list(), axis=0)
+            act_drifts = [
+                1.0 - _cosine_similarity(a_wf[i], a_c0[i]) for i in range(len(a_wf))
+            ]
+
+        jacc_vals = []
+        if "tickers" in df_wf.columns and "tickers" in df_c0.columns:
+            for ta, tb in zip(df_wf["tickers"].tolist(), df_c0["tickers"].tolist()):
+                sa = set(ta) if ta is not None else set()
+                sb = set(tb) if tb is not None else set()
+                union = sa | sb
+                jacc_vals.append(len(sa & sb) / len(union) if union else 1.0)
+
+        c0_net = df_c0["net_daily_simple_ret"].to_numpy(dtype=float)
+        wf_net = df_wf["net_daily_simple_ret"].to_numpy(dtype=float)
+        if bm_rets_ref is None:
+            bm_rets_ref = df_c0["bm_daily_simple_ret"].to_numpy(dtype=float)
+
+        c0_rets_map[s] = c0_net
+        wf_rets_map[s] = wf_net
+        per_seed[str(s)] = {
+            "ir_wf": float(m_wf["information_ratio"]),
+            "ir_c0": float(m_c0["information_ratio"]),
+            "delta_ir_adapt": float(
+                m_wf["information_ratio"] - m_c0["information_ratio"]
+            ),
+            "act_cos_drift": float(np.mean(act_drifts)) if act_drifts else 0.0,
+            "jaccard_c0_vs_wf": float(np.mean(jacc_vals)) if jacc_vals else 1.0,
+            "c0_net_rets": [float(x) for x in c0_net],
+            "wf_net_rets": [float(x) for x in wf_net],
+            "bm_net_rets": (
+                [float(x) for x in bm_rets_ref] if bm_rets_ref is not None else []
+            ),
+        }
+
+    if not per_seed or bm_rets_ref is None:
+        return {}
+
+    wf_stack = np.stack(list(wf_rets_map.values()), axis=0)
+    c0_stack = np.stack(list(c0_rets_map.values()), axis=0)
+    blend_wf_df = pd.DataFrame(
+        {
+            "net_daily_simple_ret": np.mean(wf_stack, axis=0),
+            "bm_daily_simple_ret": bm_rets_ref,
+        }
+    )
+    blend_wf_df["agent_equity"] = np.cumprod(1.0 + blend_wf_df["net_daily_simple_ret"])
+    blend_wf_df["bm_equity"] = np.cumprod(1.0 + blend_wf_df["bm_daily_simple_ret"])
+
+    blend_c0_df = pd.DataFrame(
+        {
+            "net_daily_simple_ret": np.mean(c0_stack, axis=0),
+            "bm_daily_simple_ret": bm_rets_ref,
+        }
+    )
+    blend_c0_df["agent_equity"] = np.cumprod(1.0 + blend_c0_df["net_daily_simple_ret"])
+    blend_c0_df["bm_equity"] = np.cumprod(1.0 + blend_c0_df["bm_daily_simple_ret"])
+
+    bm_wf = compute_institutional_metrics(blend_wf_df)
+    bm_c0 = compute_institutional_metrics(blend_c0_df)
+
+    return {
+        "sessions": int(len(bm_rets_ref)),
+        "blend_ir_wf": float(bm_wf["information_ratio"]),
+        "blend_ir_c0": float(bm_c0["information_ratio"]),
+        "blend_delta_ir_adapt": float(
+            bm_wf["information_ratio"] - bm_c0["information_ratio"]
+        ),
+        "mean_seed_delta_ir_adapt": float(
+            np.mean([v["delta_ir_adapt"] for v in per_seed.values()])
+        ),
+        "mean_act_cos_drift": float(
+            np.mean([v["act_cos_drift"] for v in per_seed.values()])
+        ),
+        "mean_jaccard_c0_vs_wf": float(
+            np.mean([v["jaccard_c0_vs_wf"] for v in per_seed.values()])
+        ),
+        "per_seed": per_seed,
+    }
+
+
+def compute_learning_health_summary(
+    seed_blotters: Dict[int, pd.DataFrame],
+    checkpoint_paths: Dict[str, Path],
+    seeds: List[int],
+    chunk_deploy_metrics: Optional[Dict[str, Dict[str, float]]] = None,
+    frozen_c0_data: Optional[Dict[str, Any]] = None,
+    dev_oos_end: str = DEV_OOS_END_DATE,
+) -> Dict[str, Any]:
+    """Computes the 5-Metric Quant-GRPO Learning & Adaptability Scorecard strictly on Dev-OOS."""
+    dev_blotters = {
+        s: _filter_dev_oos_blotter(df, dev_oos_end=dev_oos_end)
+        for s, df in seed_blotters.items()
+    }
+
+    # 1. State-Conditioned Action Sensitivity: std_t(A_t)
+    seed_action_stds: List[Dict[str, float]] = []
+    for s in seeds:
+        df_s = dev_blotters.get(s)
+        if df_s is None or df_s.empty or "raw_actions" not in df_s.columns:
+            continue
+        a_mat = np.stack(df_s["raw_actions"].to_list(), axis=0)
+        std_dims = np.std(a_mat, axis=0)
+        seed_action_stds.append(
+            {
+                "mean": float(np.mean(std_dims)),
+                "min": float(np.min(std_dims)),
+                "max": float(np.max(std_dims)),
+            }
+        )
+
+    action_sensitivity = (
+        {
+            "std_t_mean": float(np.mean([x["mean"] for x in seed_action_stds])),
+            "std_t_min": float(np.min([x["min"] for x in seed_action_stds])),
+            "std_t_max": float(np.max([x["max"] for x in seed_action_stds])),
+        }
+        if seed_action_stds
+        else {}
+    )
+
+    # 2. Behavioral Diversity: Pairwise ActiveRetCorr & Jaccard on Dev-OOS
+    pair_corrs: List[float] = []
+    pair_jaccs: List[float] = []
+    sorted_seeds = sorted(seeds)
+    for i in range(len(sorted_seeds)):
+        for j in range(i + 1, len(sorted_seeds)):
+            s1, s2 = sorted_seeds[i], sorted_seeds[j]
+            d1, d2 = dev_blotters.get(s1), dev_blotters.get(s2)
+            if d1 is None or d2 is None or d1.empty or len(d1) != len(d2):
+                continue
+            ar1 = d1["net_daily_simple_ret"].to_numpy(dtype=float) - d1[
+                "bm_daily_simple_ret"
+            ].to_numpy(dtype=float)
+            ar2 = d2["net_daily_simple_ret"].to_numpy(dtype=float) - d2[
+                "bm_daily_simple_ret"
+            ].to_numpy(dtype=float)
+            if np.std(ar1) > 1e-12 and np.std(ar2) > 1e-12:
+                pair_corrs.append(float(np.corrcoef(ar1, ar2)[0, 1]))
+            if "tickers" in d1.columns and "tickers" in d2.columns:
+                j_vals = []
+                for ta, tb in zip(d1["tickers"].tolist(), d2["tickers"].tolist()):
+                    sa = set(ta) if ta is not None else set()
+                    sb = set(tb) if tb is not None else set()
+                    union = sa | sb
+                    j_vals.append(len(sa & sb) / len(union) if union else 1.0)
+                if j_vals:
+                    pair_jaccs.append(float(np.mean(j_vals)))
+
+    behavioral_diversity = {
+        "num_pairs": len(pair_corrs),
+        "pairwise_active_ret_corr": float(np.mean(pair_corrs)) if pair_corrs else None,
+        "pairwise_jaccard": float(np.mean(pair_jaccs)) if pair_jaccs else None,
+    }
+
+    # 3. Exploration Health, Param Drift, and Val-to-Deploy Calibration across Dev-OOS chunks (0..2)
+    unpinned_counts = 0
+    total_logstd_dims = 0
+    logstd_mins: List[float] = []
+    logstd_maxs: List[float] = []
+    tourn_stds: List[float] = []
+    param_drifts: List[float] = []
+    abs_beta_gaps: List[float] = []
+    val_irs: List[float] = []
+    deploy_irs: List[float] = []
+
+    dev_chunk_ids = sorted(
+        {
+            int(k.split("_")[0].replace("chunk", ""))
+            for k in checkpoint_paths
+            if k.startswith("chunk")
+            and int(k.split("_")[0].replace("chunk", "")) <= DEV_OOS_MAX_CHUNK
+        }
+    )
+
+    c0_vecs: Dict[int, np.ndarray] = {}
+    last_dev_cid = max(dev_chunk_ids) if dev_chunk_ids else 0
+    last_vecs: Dict[int, np.ndarray] = {}
+
+    for cid in dev_chunk_ids:
+        for s in seeds:
+            key = f"chunk{cid}_s{s}"
+            p = checkpoint_paths.get(key)
+            if p is None or not Path(p).exists():
+                continue
+            payload = torch.load(p, map_location="cpu", weights_only=False)
+            sd = payload.get("model_state_dict", {})
+            if "actor_logstd" in sd:
+                ls = sd["actor_logstd"].detach().cpu().numpy().ravel()
+                unpinned_counts += int(np.sum((ls > -1.999) & (ls < -0.201)))
+                total_logstd_dims += int(ls.size)
+                logstd_mins.append(float(np.min(ls)))
+                logstd_maxs.append(float(np.max(ls)))
+
+            hist = payload.get("history", {})
+            t_list = hist.get("tournament_return_std", [])
+            if t_list:
+                ep_num = int(payload.get("epoch", len(t_list)))
+                idx = max(0, min(ep_num - 1, len(t_list) - 1))
+                tourn_stds.append(float(t_list[idx]))
+
+            vec = _flatten_actor_mean(sd)
+            if vec.size > 0:
+                if cid == 0:
+                    c0_vecs[s] = vec
+                if cid == last_dev_cid:
+                    last_vecs[s] = vec
+
+            if chunk_deploy_metrics and key in chunk_deploy_metrics:
+                val_b = payload.get("val_beta")
+                val_ir = payload.get("val_ir")
+                dep_b = chunk_deploy_metrics[key].get("beta")
+                dep_ir = chunk_deploy_metrics[key].get("information_ratio")
+                if val_b is not None and dep_b is not None and np.isfinite(val_b):
+                    abs_beta_gaps.append(abs(float(dep_b) - float(val_b)))
+                if (
+                    val_ir is not None
+                    and dep_ir is not None
+                    and np.isfinite(val_ir)
+                    and np.isfinite(dep_ir)
+                ):
+                    val_irs.append(float(val_ir))
+                    deploy_irs.append(float(dep_ir))
+
+    for s in seeds:
+        if s in c0_vecs and s in last_vecs and last_dev_cid > 0:
+            param_drifts.append(1.0 - _cosine_similarity(c0_vecs[s], last_vecs[s]))
+
+    exploration_health = {
+        "unpinned_logstd_pct": (
+            float(100.0 * unpinned_counts / total_logstd_dims)
+            if total_logstd_dims > 0
+            else None
+        ),
+        "logstd_min": float(min(logstd_mins)) if logstd_mins else None,
+        "logstd_max": float(max(logstd_maxs)) if logstd_maxs else None,
+        "tournament_return_std_mean": (
+            float(np.mean(tourn_stds)) if tourn_stds else None
+        ),
+    }
+
+    mean_val_ir = float(np.mean(val_irs)) if val_irs else None
+    mean_dep_ir = float(np.mean(deploy_irs)) if deploy_irs else None
+    ir_ratio = (
+        float(mean_dep_ir / mean_val_ir)
+        if mean_val_ir is not None
+        and mean_dep_ir is not None
+        and abs(mean_val_ir) > 1e-8
+        else None
+    )
+
+    val_to_deploy_calibration = {
+        "mean_abs_beta_gap": float(np.mean(abs_beta_gaps)) if abs_beta_gaps else None,
+        "mean_val_ir": mean_val_ir,
+        "mean_deploy_ir": mean_dep_ir,
+        "ir_deploy_over_val": ir_ratio,
+    }
+
+    return {
+        "dev_oos_cutoff": dev_oos_end,
+        "param_cos_drift_c0_to_latest_dev": (
+            float(np.mean(param_drifts)) if param_drifts else None
+        ),
+        "action_sensitivity": action_sensitivity,
+        "exploration_health": exploration_health,
+        "val_to_deploy_calibration": val_to_deploy_calibration,
+        "behavioral_diversity": behavioral_diversity,
+        "frozen_c0_counterfactual": frozen_c0_data or {},
+    }
+
+
 def save_run_manifest(
     generation: int,
     seeds: List[int],
@@ -649,20 +1379,33 @@ def save_run_manifest(
     checkpoint_paths: Dict[str, Path],
     checkpoint_dir: Path,
     canonical_dir: Path,
+    sub_batch: Optional[str] = None,
+    max_chunk: Optional[int] = None,
+    is_full_horizon: bool = True,
+    learning_health: Optional[Dict[str, Any]] = None,
 ) -> Path:
-    """
-    Serializes a comprehensive generation metadata manifest (run_metadata.json)
-    capturing environment determinism, data lineage, exact runtime config,
-    walk-forward chunk schedules, and institutional scorecard.
-    """
+    """Serializes comprehensive run metadata manifest with Quant-GRPO schema."""
+    effective_max_chunk = (
+        int(max_chunk)
+        if max_chunk is not None
+        else max(int(c["chunk_id"]) for c in chunk_specs)
+    )
     manifest_data = {
         "generation": generation,
+        "sub_batch": sub_batch,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "verdict": verdict,
         "seeds": seeds,
+        "dev_oos_firewall": {
+            "max_chunk": effective_max_chunk,
+            "is_full_horizon": bool(is_full_horizon),
+            "lockbox_sealed": not bool(is_full_horizon),
+        },
         "environment": {
             "python_version": sys.version,
             "platform": sys.platform,
+            "cpu_type": get_cpu_type(),
+            "cpu_model": get_cpu_model(),
             "torch_version": torch.__version__,
             "cuda_available": bool(torch.cuda.is_available()),
             "device": "cuda:0" if torch.cuda.is_available() else "cpu",
@@ -675,6 +1418,10 @@ def save_run_manifest(
             "mkl_num_threads": os.environ.get("MKL_NUM_THREADS", "N/A"),
         },
         "data_lineage": {
+            "val_mode": "purged_oos_multiregime",
+            "val_fitness_mode": str(
+                getattr(config, "val_fitness_mode", "beta_neutral")
+            ),
             "cache_file": cache_file.name,
             "cache_file_size_bytes": (
                 cache_file.stat().st_size if cache_file.exists() else None
@@ -712,6 +1459,7 @@ def save_run_manifest(
         "blend_metrics": blend_metrics,
         "constituent_metrics": {str(k): v for k, v in seed_metrics.items()},
         "diversification_ratio": div_ratio,
+        "learning_health": learning_health or {},
         "artifacts": {
             "blend_blotter": str(out_blend_blotter),
             "canonical_blend_blotter": str(canonical_blend_blotter),
@@ -726,7 +1474,7 @@ def save_run_manifest(
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest_data, f, indent=2, default=str)
 
-    if canonical_dir.exists():
+    if canonical_dir.exists() and sub_batch is None and is_full_horizon:
         canonical_manifest = canonical_dir / f"run_metadata_gen{generation}.json"
         shutil.copyfile(manifest_path, canonical_manifest)
 
@@ -734,25 +1482,60 @@ def save_run_manifest(
 
 
 def run_walk_forward_pipeline(
-    generation: int = 21,
+    generation: int = 40,
     seeds: Optional[List[int]] = None,
+    sub_batch: Optional[str] = None,
     force_retrain: bool = False,
     config: Optional[TradingConfig] = None,
     chunk_specs: Optional[List[Dict[str, Any]]] = None,
+    max_chunk: Optional[int] = DEV_OOS_MAX_CHUNK,
 ) -> Dict[str, Any]:
     """
-    Main Entrypoint: Runs expanding walk-forward engine with constituent independence,
-    strictly isolated per-generation checkpointing, dynamic frontier resolution,
-    ex-post capital ensembling, and deterministic metadata manifest persistence.
+    Executes expanding walk-forward training across assigned seeds with sub-batch isolation
+    and Dev-OOS chunk firewall (default max_chunk=2 keeps Chunks 3-4 sealed).
     """
-    seeds = seeds or [42, 101, 777]
+    if sub_batch is not None:
+        sub_batch = sub_batch.strip().lower()
+        if sub_batch not in ("a", "b"):
+            raise ValueError(f"Invalid sub_batch '{sub_batch}'. Expected 'a' or 'b'.")
+
+    if seeds is None:
+        if sub_batch == "a":
+            seeds = [42, 101, 777]
+        elif sub_batch == "b":
+            seeds = [26, 115, 655]
+        else:
+            seeds = [42, 101, 777, 26, 115, 655]
+
     config = config or TradingConfig()
-    chunk_specs = chunk_specs or copy.deepcopy(CHUNK_SPECS)
+    all_chunk_specs = chunk_specs or copy.deepcopy(CHUNK_SPECS)
+    full_max_chunk_id = max(int(c["chunk_id"]) for c in all_chunk_specs)
+    if max_chunk is not None:
+        chunk_specs = [
+            c for c in all_chunk_specs if int(c["chunk_id"]) <= int(max_chunk)
+        ]
+    else:
+        chunk_specs = all_chunk_specs
+    if not chunk_specs:
+        raise ValueError(f"No chunks selected for max_chunk={max_chunk}.")
+    effective_max_chunk = max(int(c["chunk_id"]) for c in chunk_specs)
+    is_full_horizon = effective_max_chunk >= full_max_chunk_id
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(
-        f"🚀 Initializing Gen {generation} Walk-Forward Ex-Post Ensemble Engine (Seeds: {seeds}) on {device}"
+    set_seed(seeds[0])
+    cpu_vendor = get_cpu_type()
+    cpu_name = get_cpu_model()
+    sub_tag = f" [Sub-batch {sub_batch.upper()}]" if sub_batch else ""
+    fw_tag = (
+        f"DEV-OOS FIREWALL (Chunks 0..{effective_max_chunk}, Lockbox Sealed)"
+        if not is_full_horizon
+        else f"FULL HORIZON (Chunks 0..{effective_max_chunk})"
     )
+    print(
+        f"🚀 Initializing Gen {generation}{sub_tag} Walk-Forward Quant-GRPO Engine "
+        f"(Seeds: {seeds}) on {device} | {fw_tag}"
+    )
+    print(f"🖥️ Execution Hardware: CPU Vendor: {cpu_vendor} | Model: {cpu_name}")
 
     data = load_processed_data()
     df_ohlcv = data.df_ohlcv
@@ -768,14 +1551,31 @@ def run_walk_forward_pipeline(
     simple_ret_matrix = df_close.pct_change(1, fill_method=None).shift(-1)
     simple_ret_matrix["CASH"] = 0.0
 
-    # Dedicated generation checkpoint directory
-    checkpoint_dir = OUTPUT_DIR / "model_checkpoints" / f"walk_forward_gen{generation}"
+    # Precompute rolling historical beta matrix
+    beta_matrix = QuantUtils.build_rolling_beta_matrix(
+        df_close=df_close,
+        benchmark=config.benchmark,
+        window=config.beta_window,
+        min_beta=config.beta_clip_min,
+        max_beta=config.beta_clip_max,
+    )
+
+    if sub_batch is not None:
+        checkpoint_dir = (
+            OUTPUT_DIR
+            / "model_checkpoints"
+            / f"walk_forward_gen{generation}_sub_{sub_batch}"
+        )
+    else:
+        checkpoint_dir = (
+            OUTPUT_DIR / "model_checkpoints" / f"walk_forward_gen{generation}"
+        )
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     prior_checkpoints: Dict[int, Optional[Path]] = {s: None for s in seeds}
-    prior_scalers: Dict[int, Optional[Dict[str, Any]]] = {s: None for s in seeds}
     seed_chunk_blotters: Dict[int, List[List[Dict[str, Any]]]] = {s: [] for s in seeds}
     saved_checkpoints: Dict[str, Path] = {}
+    chunk_deploy_metrics: Dict[str, Dict[str, float]] = {}
 
     obs_dim = 3 * feature_cube.shape[1] + len(macro_df.columns)
     action_dim = feature_cube.shape[1] + 4
@@ -787,7 +1587,6 @@ def run_walk_forward_pipeline(
         t_end = pd.Timestamp(chunk["train_end"])
         d_start = pd.Timestamp(chunk["deploy_start"])
 
-        # Dynamic Frontier Resolution: None resolves to latest available session
         if chunk["deploy_end"] is not None:
             d_end = pd.Timestamp(chunk["deploy_end"])
             deploy_tag = d_end.strftime("%Y-%m-%d")
@@ -799,7 +1598,11 @@ def run_walk_forward_pipeline(
             (trading_calendar >= t_start) & (trading_calendar <= t_end)
         ]
         hp = config.holding_period
-        cal_train = cal_train_full[:-hp] if len(cal_train_full) > hp else cal_train_full
+        if len(cal_train_full) <= hp:
+            raise ValueError(
+                f"Chunk {cid} training calendar too short ({len(cal_train_full)}d) for holding_period={hp}."
+            )
+        cal_train = cal_train_full[:-hp]
         cal_deploy = trading_calendar[
             (trading_calendar >= d_start) & (trading_calendar <= d_end)
         ]
@@ -817,13 +1620,36 @@ def run_walk_forward_pipeline(
             if len(hist_matches) > 0:
                 hist_cutoff_idx = int(hist_matches[-1])
 
-        val_start_idx = max(0, len(cal_train) - 252)
-        cal_val = cal_train[val_start_idx:]
+        num_steps_cfg = int(getattr(config, "num_steps", 128))
+        train_segments, val_calendars, val_ranges = build_purged_oos_val_split(
+            cal_train=cal_train,
+            chunk_specs=all_chunk_specs,
+            current_chunk_id=int(cid),
+            holding_period=config.holding_period,
+            episode_steps=num_steps_cfg,
+        )
+        assert_chunk_split_invariants(
+            cal_train=cal_train,
+            train_segments=train_segments,
+            val_calendars=val_calendars,
+            val_ranges=val_ranges,
+            holding_period=config.holding_period,
+            cal_deploy=cal_deploy,
+            master_calendar=trading_calendar,
+        )
+        c0_keep = int(getattr(config, "val_recency_c0_blocks", 4))
+        if int(cid) >= 1 and len(val_calendars) > 4 and 0 <= c0_keep < 4:
+            eval_val_calendars = val_calendars[4 - c0_keep : 4] + val_calendars[4:]
+        else:
+            eval_val_calendars = val_calendars
+        oos_val_days = sum(max(0, len(cb) - 2) for cb in eval_val_calendars)
 
         print(f"\n{'='*75}")
         print(
-            f"🔄 EXECUTING CHUNK {cid}: {cname} | Train: {len(cal_train)}d | "
-            f"Deploy: {chunk['deploy_start']} -> {deploy_tag} ({len(cal_deploy)}d)"
+            f"🔄 EXECUTING CHUNK {cid}: {cname} | TrainCal: {len(cal_train)}d ({len(train_segments)} segs) | "
+            f"Purged OOS Val: {len(eval_val_calendars)}/{len(val_calendars)} blocks (~{oos_val_days}d) | "
+            f"Deploy: {chunk['deploy_start']} -> {deploy_tag} ({len(cal_deploy)}d) | "
+            f"Stratified: {chunk.get('stratified_sampling', False)}"
         )
         print(f"{'='*75}")
 
@@ -837,16 +1663,17 @@ def run_walk_forward_pipeline(
                 simple_ret_matrix=simple_ret_matrix,
                 macro_df=macro_df,
                 cal_train=cal_train,
-                cal_val=cal_val,
+                cal_val=eval_val_calendars,
                 hist_cutoff_idx=hist_cutoff_idx,
                 prior_checkpoint_path=prior_checkpoints[seed],
                 device=device,
                 checkpoint_dir=checkpoint_dir,
                 generation=generation,
                 force_retrain=force_retrain,
+                beta_matrix=beta_matrix,
+                valid_segments=train_segments,
             )
             prior_checkpoints[seed] = ckpt_path
-            prior_scalers[seed] = scaler_state
             saved_checkpoints[f"chunk{cid}_s{seed}"] = ckpt_path
 
             agent_s = AbsoluteZeroAgent(obs_dim=obs_dim, action_dim=action_dim).to(
@@ -864,22 +1691,24 @@ def run_walk_forward_pipeline(
                 config=config,
                 scaler_state=scaler_state,
                 seed=seed,
+                beta_matrix=beta_matrix,
             )
             eval_seed_res = AgentEvaluator.evaluate(
                 agent_s, gym_deploy_seed, device=device, detailed_log=True
             )
             seed_chunk_blotters[seed].append(eval_seed_res["blotter"])
+            chunk_deploy_metrics[f"chunk{cid}_s{seed}"] = {
+                "beta": float(eval_seed_res["beta"]),
+                "information_ratio": float(eval_seed_res["information_ratio"]),
+            }
 
             print(
                 f"      [Chunk {cid}|s{seed} Deploy] Sharpe: {eval_seed_res['sharpe_ratio']:.3f} | "
                 f"Excess: {eval_seed_res['excess_return']*100:+.2f}% | IR: {eval_seed_res['information_ratio']:.3f}"
             )
 
-    # =========================================================================
-    # CONTINUOUS STITCHING & EX-POST CAPITAL ENSEMBLING
-    # =========================================================================
     print("\n" + "=" * 75)
-    print(f"🧵 STITCHING CONTINUOUS BLOTTERS & EX-POST ENSEMBLE (GEN {generation})")
+    print(f"🧵 STITCHING CONTINUOUS BLOTTERS{sub_tag} (GEN {generation})")
     print("=" * 75)
 
     seed_continuous_blotters: Dict[int, pd.DataFrame] = {}
@@ -901,128 +1730,78 @@ def run_walk_forward_pipeline(
     df_blend_continuous = synthesize_ex_post_blend(seed_continuous_blotters)
     blend_metrics = compute_institutional_metrics(df_blend_continuous)
 
-    # Dual-path persistence (Primary output root + canonical anchors directory)
-    out_blend_blotter = (
-        OUTPUT_DIR / f"blotter_continuous_ex_post_blend_gen{generation}.parquet"
-    )
-    df_blend_continuous.to_parquet(out_blend_blotter, index=False)
-    print(f"💾 Saved ex-post blended continuous blotter: {out_blend_blotter.name}")
-
     canonical_dir = OUTPUT_DIR / "canonical_anchors"
     canonical_dir.mkdir(parents=True, exist_ok=True)
-    canonical_blend_blotter = (
-        canonical_dir / f"blotter_continuous_ex_post_blend_gen{generation}.parquet"
-    )
-    df_blend_continuous.to_parquet(canonical_blend_blotter, index=False)
-    print(f"💾 Synchronized canonical anchor: {canonical_blend_blotter.name}")
 
-    # =========================================================================
-    # DIVERSIFICATION RATIO & DECISION GATES
-    # =========================================================================
-    constituent_vols = [
-        float(
-            np.std(
-                seed_continuous_blotters[s]["net_daily_simple_ret"].to_numpy(
-                    dtype=float
-                ),
-                ddof=1,
-            )
+    if sub_batch is not None:
+        out_blend_blotter = (
+            checkpoint_dir
+            / f"blotter_continuous_sub_{sub_batch}_blend_gen{generation}.parquet"
         )
-        for s in seeds
-    ]
-    mean_constituent_vol = float(np.mean(constituent_vols))
-    blend_vol = float(
-        np.std(
-            df_blend_continuous["net_daily_simple_ret"].to_numpy(dtype=float), ddof=1
+        df_blend_continuous.to_parquet(out_blend_blotter, index=False)
+        canonical_blend_blotter = out_blend_blotter
+        print(
+            f"💾 Saved sub-batch {sub_batch.upper()} local blend blotter: {out_blend_blotter.name}"
         )
-    )
-    div_ratio = float(mean_constituent_vol / blend_vol) if blend_vol > 1e-8 else 1.0
-
-    # =========================================================================
-    # GEN 25 AUTHORITATIVE PRODUCTION BASELINE CONTROL (2015 CACHE, 1120 SESSIONS)
-    # =========================================================================
-    GEN25_BASELINE = {
-        "sharpe_ratio": 0.8301,
-        "excess_return": 0.4934,
-        "max_drawdown": -0.2600,
-        "beta": 1.3040,
-        "alpha_multiplier": 1.2800,
-    }
-
-    mean_constituent_sharpe = float(
-        np.mean([seed_metrics[s]["sharpe_ratio"] for s in seeds])
-    )
-    delta_sharpe_constituents = blend_metrics["sharpe_ratio"] - mean_constituent_sharpe
-    delta_sharpe_baseline = (
-        blend_metrics["sharpe_ratio"] - GEN25_BASELINE["sharpe_ratio"]
-    )
-    delta_excess_baseline = (
-        blend_metrics["excess_return"] - GEN25_BASELINE["excess_return"]
-    )
-
-    # 1. Alpha Expansion: Outperform Gen 25 Sharpe (+0.03) or Excess Return
-    gate_sharpe = delta_sharpe_baseline >= 0.030
-    gate_excess = blend_metrics["excess_return"] >= GEN25_BASELINE["excess_return"]
-
-    # 2. Risk Defense: Max DD must not worsen past -27.5% (-26.00% - 1.5%)
-    gate_mdd = blend_metrics["max_drawdown"] >= (GEN25_BASELINE["max_drawdown"] - 0.015)
-
-    # 3. Asymmetric Ratchet Beta Gate:
-    # Passes if within the ideal corridor [0.90, 1.25], OR if beta is lower than
-    # baseline while generating significant alpha expansion (delta_sharpe >= +0.03).
-    cand_beta = blend_metrics["beta"]
-    base_beta = GEN25_BASELINE["beta"]
-    in_ideal_corridor = 0.900 <= cand_beta <= 1.250
-    is_ratchet_improvement = (cand_beta <= base_beta) and (
-        delta_sharpe_baseline >= 0.030
-    )
-    gate_beta = in_ideal_corridor or is_ratchet_improvement
-
-    # 4. Ensemble Synergy: Blended Sharpe exceeds constituent seed average
-    gate_div = div_ratio >= 1.050 and delta_sharpe_constituents > 0.0
-
-    scorecard = {
-        "gate_sharpe_expansion": {
-            "pass": bool(gate_sharpe),
-            "cand_sharpe": blend_metrics["sharpe_ratio"],
-            "base_sharpe": GEN25_BASELINE["sharpe_ratio"],
-            "delta_sharpe": delta_sharpe_baseline,
-        },
-        "gate_excess_spread": {
-            "pass": bool(gate_excess),
-            "cand_excess": blend_metrics["excess_return"],
-            "base_excess": GEN25_BASELINE["excess_return"],
-            "delta_excess": delta_excess_baseline,
-        },
-        "gate_drawdown_control": {
-            "pass": bool(gate_mdd),
-            "cand_mdd": blend_metrics["max_drawdown"],
-            "floor_mdd": GEN25_BASELINE["max_drawdown"] - 0.015,
-        },
-        "gate_beta_discipline": {
-            "pass": bool(gate_beta),
-            "cand_beta": cand_beta,
-            "base_beta": base_beta,
-            "corridor": [0.900, 1.250],
-            "in_corridor": bool(in_ideal_corridor),
-            "ratchet_pass": bool(is_ratchet_improvement),
-        },
-        "gate_ensemble_synergy": {
-            "pass": bool(gate_div),
-            "div_ratio": div_ratio,
-            "delta_sharpe_constituents": delta_sharpe_constituents,
-        },
-    }
-
-    # Institutional Tri-State Verdict
-    if (gate_sharpe or gate_excess) and gate_mdd and gate_beta and gate_div:
-        verdict = "CONFIRMED"
-    elif abs(delta_sharpe_baseline) < 0.020 and gate_mdd:
-        verdict = "INCONCLUSIVE"  # Plateau detected: freeze sweeps and pivot
     else:
-        verdict = "REFUTED"
+        out_blend_blotter = (
+            OUTPUT_DIR / f"blotter_continuous_ex_post_blend_gen{generation}.parquet"
+        )
+        df_blend_continuous.to_parquet(out_blend_blotter, index=False)
+        print(f"💾 Saved ex-post blended continuous blotter: {out_blend_blotter.name}")
 
-    # Persist the complete run metadata manifest
+        if is_full_horizon:
+            canonical_blend_blotter = (
+                canonical_dir
+                / f"blotter_continuous_ex_post_blend_gen{generation}.parquet"
+            )
+            df_blend_continuous.to_parquet(canonical_blend_blotter, index=False)
+            print(f"💾 Synchronized canonical anchor: {canonical_blend_blotter.name}")
+        else:
+            canonical_blend_blotter = out_blend_blotter
+            print(
+                f"🔒 Dev-OOS Firewall active (max_chunk={effective_max_chunk}): "
+                "Skipping canonical_anchors overwrite."
+            )
+
+    frozen_c0_data = evaluate_frozen_c0_counterfactual(
+        seeds=seeds,
+        checkpoint_paths=saved_checkpoints,
+        seed_chunk_blotters=seed_chunk_blotters,
+        chunk_specs=chunk_specs,
+        trading_calendar=trading_calendar,
+        feature_cube=feature_cube,
+        simple_ret_matrix=simple_ret_matrix,
+        macro_df=macro_df,
+        config=config,
+        beta_matrix=beta_matrix,
+        obs_dim=obs_dim,
+        action_dim=action_dim,
+        device=device,
+    )
+    learning_health = compute_learning_health_summary(
+        seed_blotters=seed_continuous_blotters,
+        checkpoint_paths=saved_checkpoints,
+        seeds=seeds,
+        chunk_deploy_metrics=chunk_deploy_metrics,
+        frozen_c0_data=frozen_c0_data,
+    )
+
+    eval_bundle = compute_institutional_scorecard(
+        df_blend=df_blend_continuous,
+        seed_blotters=seed_continuous_blotters,
+        seeds=seeds,
+    )
+    seed_sharpe_std = eval_bundle["seed_sharpe_std"]
+    div_ratio = eval_bundle["diversification_ratio"]
+    scorecard = eval_bundle["scorecard"]
+    verdict = eval_bundle["verdict"]
+    gate_consistency = scorecard["gate_multi_seed_consistency"]["pass"]
+    gate_ir = scorecard["gate_information_ratio"]["pass"]
+    gate_mdd = scorecard["gate_drawdown_defense"]["pass"]
+    gate_beta = scorecard["gate_beta_discipline"]["pass"]
+    gate_div = scorecard["gate_ensemble_synergy"]["pass"]
+
     manifest_path = save_run_manifest(
         generation=generation,
         seeds=seeds,
@@ -1043,44 +1822,52 @@ def run_walk_forward_pipeline(
         checkpoint_paths=saved_checkpoints,
         checkpoint_dir=checkpoint_dir,
         canonical_dir=canonical_dir,
+        sub_batch=sub_batch,
+        max_chunk=effective_max_chunk,
+        is_full_horizon=is_full_horizon,
+        learning_health=learning_health,
     )
-    print(f"💾 Saved generation manifest: {manifest_path.name}")
+    print(f"💾 Saved run manifest: {manifest_path.name}")
 
     print("\n" + "#" * 75)
-    print(f"📊 GENERATION {generation} INSTITUTIONAL VERDICT: {verdict}")
+    print(f"📊 GENERATION {generation}{sub_tag} QUANT-GRPO VERDICT: {verdict}")
     print("#" * 75)
     print(
-        f"  • Blend Sharpe vs Gen 24 Base : {blend_metrics['sharpe_ratio']:.3f} vs {GEN25_BASELINE['sharpe_ratio']:.3f} (Δ: {delta_sharpe_baseline:+.3f}) -> {'✅ PASS' if gate_sharpe else '❌ FAIL'}"
+        f"  • Multi-Seed Consistency (std) : {seed_sharpe_std:.3f} [Target: <= 0.150] -> {'✅ PASS' if gate_consistency else '❌ FAIL'}"
     )
     print(
-        f"  • Excess Return vs Gen 24 Base: {blend_metrics['excess_return']*100:+.2f}% vs {GEN25_BASELINE['excess_return']*100:+.2f}% (Δ: {delta_excess_baseline*100:+.2f}%) -> {'✅ PASS' if gate_excess else '❌ FAIL'}"
+        f"  • Blended Information Ratio    : {blend_metrics['information_ratio']:.3f} [Target: >= 0.500] -> {'✅ PASS' if gate_ir else '❌ FAIL'}"
     )
     print(
-        f"  • Max Drawdown Defense        : {blend_metrics['max_drawdown']*100:+.2f}% [Floor: {(GEN25_BASELINE['max_drawdown']-0.015)*100:+.2f}%] -> {'✅ PASS' if gate_mdd else '❌ FAIL'}"
-    )
-    beta_status = (
-        "✅ PASS (In Corridor)"
-        if in_ideal_corridor
-        else ("✅ PASS (Ratchet Hedge)" if is_ratchet_improvement else "❌ FAIL")
+        f"  • Max Drawdown Defense         : {blend_metrics['max_drawdown']*100:+.2f}% [Target: >= -25.0%] -> {'✅ PASS' if gate_mdd else '❌ FAIL'}"
     )
     print(
-        f"  • Beta Ratchet / Corridor     : {cand_beta:.3f} [Base: {base_beta:.3f}, Target: 0.90-1.25] -> {beta_status}"
+        f"  • Market Beta Discipline       : {blend_metrics['beta']:.3f} [Target: 0.90 - 1.25] -> {'✅ PASS' if gate_beta else '❌ FAIL'}"
     )
     print(
-        f"  • Ensemble Synergy (Div Ratio): {div_ratio:.4f} [Target: >= 1.050] -> {'✅ PASS' if gate_div else '❌ FAIL'}"
+        f"  • Diversification Synergy      : {div_ratio:.4f} [Target: >= 1.050] -> {'✅ PASS' if gate_div else '❌ FAIL'}"
     )
-    print(f"  • Total OOS Sessions          : {blend_metrics['sessions']} days")
+    print(f"  • Total Deployment Sessions    : {blend_metrics['sessions']} days")
     print("#" * 75)
+
+    if sub_batch is not None:
+        print(
+            f"\n💡 Sub-batch {sub_batch.upper()} finished. Once both Sub-batch A and B finish, execute:"
+        )
+        print(f"   python -m rl_discovery.consolidation --generations {generation}")
 
     return {
         "verdict": verdict,
         "generation": generation,
+        "sub_batch": sub_batch,
+        "max_chunk": effective_max_chunk,
+        "is_full_horizon": is_full_horizon,
         "scorecard": scorecard,
         "blend_metrics": blend_metrics,
         "seed_metrics": seed_metrics,
         "diversification_ratio": div_ratio,
+        "learning_health": learning_health,
         "blend_blotter_path": str(out_blend_blotter),
-        "blotter_path": str(out_blend_blotter),
         "manifest_path": str(manifest_path),
     }
 
@@ -1092,20 +1879,33 @@ if __name__ == "__main__":
     parser.add_argument(
         "--generation",
         type=int,
-        default=21,
-        help="Generation number identifier (default: 21)",
+        default=40,
+        help="Generation number identifier (default: 40)",
+    )
+    parser.add_argument(
+        "--sub-batch",
+        type=str,
+        default=None,
+        choices=["a", "b", "A", "B"],
+        help="Sub-batch partition identifier for parallel Colab execution ('a' or 'b')",
     )
     parser.add_argument(
         "--seeds",
         nargs="+",
         type=int,
-        default=[42, 101, 777],
-        help="Constituent random seeds (default: 42 101 777)",
+        default=None,
+        help="Constituent random seeds (defaults: [42, 101, 777] for sub-a, [26, 115, 655] for sub-b, or all 6 if omitted)",
     )
     parser.add_argument(
         "--force-retrain",
         action="store_true",
         help="Force retrain models even if cached checkpoints exist",
+    )
+    parser.add_argument(
+        "--max-chunk",
+        type=int,
+        default=DEV_OOS_MAX_CHUNK,
+        help="Maximum walk-forward chunk ID to execute (default: 2 keeps Lockbox Chunks 3-4 sealed)",
     )
     parser.add_argument(
         "--min-active-tilt",
@@ -1119,20 +1919,82 @@ if __name__ == "__main__":
         default=None,
         help="Optional override for config.benchmark (e.g. SPY, QQQ)",
     )
+    parser.add_argument(
+        "--beta-penalty-lambda",
+        type=float,
+        default=None,
+        help="Optional override for config.beta_penalty_lambda (default: 0.0030)",
+    )
+    parser.add_argument(
+        "--beta-penalty-power",
+        type=float,
+        default=None,
+        help="Optional override for config.beta_penalty_power (1.0=linear, 2.0=quadratic)",
+    )
+    parser.add_argument(
+        "--factor-beta-ortho-mode",
+        type=str,
+        default=None,
+        choices=["none", "linear", "log"],
+        help="Optional override for config.factor_beta_ortho_mode (default: log)",
+    )
+    parser.add_argument(
+        "--val-fitness-mode",
+        type=str,
+        default=None,
+        choices=["beta_neutral", "raw"],
+        help="Optional override for config.val_fitness_mode (default: beta_neutral)",
+    )
+    parser.add_argument(
+        "--val-recency-c0-blocks",
+        type=int,
+        default=None,
+        help="Optional override for config.val_recency_c0_blocks (0..4; default: 1)",
+    )
+    parser.add_argument(
+        "--mini-batch-size",
+        type=int,
+        default=None,
+        help="Optional override for config.mini_batch_size (default: 256)",
+    )
+    parser.add_argument(
+        "--rank-max-offset-percentile",
+        type=float,
+        default=None,
+        help="Optional override for config.rank_max_offset_percentile (default: 0.0)",
+    )
+
     args = parser.parse_args()
 
+    sub_b = args.sub_batch.lower() if args.sub_batch else None
     run_cfg = TradingConfig()
     if args.min_active_tilt is not None:
         run_cfg.min_active_tilt = float(args.min_active_tilt)
     if args.benchmark is not None:
         run_cfg.benchmark = str(args.benchmark)
+    if args.beta_penalty_lambda is not None:
+        run_cfg.beta_penalty_lambda = float(args.beta_penalty_lambda)
+    if args.beta_penalty_power is not None:
+        run_cfg.beta_penalty_power = float(args.beta_penalty_power)
+    if args.factor_beta_ortho_mode is not None:
+        run_cfg.factor_beta_ortho_mode = str(args.factor_beta_ortho_mode)
+    if args.val_fitness_mode is not None:
+        run_cfg.val_fitness_mode = str(args.val_fitness_mode)
+    if args.val_recency_c0_blocks is not None:
+        run_cfg.val_recency_c0_blocks = int(args.val_recency_c0_blocks)
+    if args.mini_batch_size is not None:
+        run_cfg.mini_batch_size = int(args.mini_batch_size)
+    if args.rank_max_offset_percentile is not None:
+        run_cfg.rank_max_offset_percentile = float(args.rank_max_offset_percentile)
 
     start_t = time.time()
     res = run_walk_forward_pipeline(
         generation=args.generation,
         seeds=args.seeds,
+        sub_batch=sub_b,
         force_retrain=args.force_retrain,
         config=run_cfg,
+        max_chunk=args.max_chunk,
     )
     print(
         f"\n⏱️ Execution completed in {time.strftime('%H:%M:%S', time.gmtime(time.time() - start_t))}"

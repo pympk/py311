@@ -1,9 +1,168 @@
-import pandas as pd
 import logging
-from typing import List, Optional, cast
+from pathlib import Path
+from typing import Iterable, List, Optional, Set, cast
 
-from core.contracts import MarketObservation, EngineInput
+import pandas as pd
+
+from core.contracts import EngineInput, MarketObservation
+from core.paths import LOCAL_DATA_DIR
 from core.settings import TradingConfig
+
+NON_EQUITY_FINVIZ_INDUSTRIES: frozenset[str] = frozenset(
+    {
+        "Exchange Traded Fund",
+        "Closed-End Fund - Debt",
+    }
+)
+
+# Physical commodity trusts tagged under Asset Management + Finviz-missing ETFs/ETNs/CEFs
+EXTRA_NON_EQUITY_TICKERS: frozenset[str] = frozenset(
+    {
+        "CEF",
+        "PHYS",
+        "PSLV",
+        "ASHR",
+        "BATT",
+        "BNO",
+        "BOTZ",
+        "BSOL",
+        "CLOU",
+        "CNBS",
+        "CRAK",
+        "DBA",
+        "DBB",
+        "DEM",
+        "DES",
+        "DGRS",
+        "DGS",
+        "DHS",
+        "DIV",
+        "DJD",
+        "DRIV",
+        "DTD",
+        "DVYE",
+        "ETHB",
+        "FCG",
+        "FENY",
+        "FINX",
+        "FNDB",
+        "FNDC",
+        "FRA",
+        "FREL",
+        "GCOW",
+        "GRN",
+        "GSY",
+        "HAIL",
+        "HEDJ",
+        "ICF",
+        "IDRV",
+        "IQDF",
+        "IXC",
+        "IYE",
+        "IYG",
+        "IYLD",
+        "IYT",
+        "KBE",
+        "KBWY",
+        "KIE",
+        "KRBN",
+        "LEO",
+        "LGLV",
+        "LIT",
+        "MEAR",
+        "MJ",
+        "MORT",
+        "MSOS",
+        "OIH",
+        "PEY",
+        "RDIV",
+        "REM",
+        "REMX",
+        "REZ",
+        "ROBT",
+        "SNSR",
+        "SOCL",
+        "SPGP",
+        "TIPX",
+        "UNG",
+        "USO",
+        "USRT",
+        "VRIG",
+        "WIP",
+        "YOLO",
+    }
+)
+
+
+def build_excluded_non_equity_tickers(
+    global_data_dir: Path,
+    output_path: Optional[Path] = None,
+) -> Set[str]:
+    """Scans Finviz snapshots for non-equity funds and writes a sorted exclusion manifest."""
+    snaps = sorted(
+        [
+            p
+            for p in global_data_dir.rglob("*_df_finviz_stocks_etfs.parquet")
+            if p.is_file()
+        ],
+        key=lambda p: p.name,
+    )
+    if not snaps:
+        raise FileNotFoundError(
+            f"No *_df_finviz_stocks_etfs.parquet snapshots found under {global_data_dir}."
+        )
+
+    excluded: Set[str] = set(EXTRA_NON_EQUITY_TICKERS)
+    for snap in snaps:
+        df_s = pd.read_parquet(snap)
+        if "Ticker" not in df_s.columns:
+            df_s = df_s.reset_index()
+        if not {"Ticker", "Industry"}.issubset(df_s.columns):
+            continue
+        mask = df_s["Industry"].isin(NON_EQUITY_FINVIZ_INDUSTRIES)
+        tickers = df_s.loc[mask, "Ticker"].dropna().astype(str).str.strip()
+        excluded.update(t for t in tickers if t)
+
+    if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text("\n".join(sorted(excluded)) + "\n", encoding="utf-8")
+
+    return excluded
+
+
+def load_excluded_tickers(
+    config: TradingConfig,
+    data_dir: Optional[Path] = None,
+    require_manifest: bool = False,
+) -> Set[str]:
+    """Loads dynamic benchmark/CASH exclusions plus persisted non-equity manifest."""
+    excluded: Set[str] = {"CASH"}
+    bm = getattr(config, "benchmark", None)
+    if isinstance(bm, str) and bm:
+        excluded.add(bm)
+    cal = getattr(config, "calendar_ticker", None)
+    if isinstance(cal, str) and cal:
+        excluded.add(cal)
+
+    manifest_name = getattr(
+        config, "excluded_tickers_filename", "excluded_non_equity_tickers.txt"
+    )
+    if not isinstance(manifest_name, str) or not manifest_name:
+        manifest_name = "excluded_non_equity_tickers.txt"
+
+    base_dir = data_dir if data_dir is not None else LOCAL_DATA_DIR
+    manifest_path = base_dir / manifest_name
+
+    if manifest_path.is_file():
+        lines = manifest_path.read_text(encoding="utf-8").splitlines()
+        excluded.update(ln.strip() for ln in lines if ln.strip())
+    elif require_manifest:
+        raise FileNotFoundError(
+            f"Required non-equity exclusion manifest missing: {manifest_path}. "
+            "Run build_excluded_non_equity_tickers() first."
+        )
+
+    return excluded
 
 
 class UniverseScreener:
@@ -19,12 +178,22 @@ class UniverseScreener:
         macro_df: pd.DataFrame,
         trading_calendar: pd.DatetimeIndex,
         config: TradingConfig,
+        excluded_tickers: Optional[Iterable[str]] = None,
     ):
         self.df_close = df_close
         self.features_df = features_df
         self.macro_df = macro_df
         self.trading_calendar = trading_calendar
         self.config = config
+
+        if excluded_tickers is not None:
+            self.excluded_tickers: Set[str] = {str(t).strip() for t in excluded_tickers}
+        elif getattr(config, "exclude_non_equities", False) is True:
+            self.excluded_tickers = load_excluded_tickers(
+                config, require_manifest=False
+            )
+        else:
+            self.excluded_tickers = set()
 
     def validate_timeline(
         self, inputs: EngineInput
@@ -67,7 +236,6 @@ class UniverseScreener:
         entry_idx = decision_idx + 1
         end_idx = entry_idx + inputs.holding_period
 
-        # Wrap index variables in **`int()`**. This converts the NumPy integer into a standard Python integer
         return (
             cal[int(start_idx)],
             cal[int(decision_idx)],
@@ -87,6 +255,14 @@ class UniverseScreener:
             return []
 
         day_features = self.features_df.xs(date_ts, level="Date")
+        excluded_count = 0
+        if self.excluded_tickers:
+            eligible_mask = ~day_features.index.isin(self.excluded_tickers)
+            excluded_count = int((~eligible_mask).sum())
+            day_features = day_features.loc[eligible_mask]
+            if day_features.empty:
+                return []
+
         vol_cutoff = thresholds.min_median_dollar_volume
 
         if thresholds.min_liquidity_percentile is not None:
@@ -96,7 +272,7 @@ class UniverseScreener:
                     thresholds.min_liquidity_percentile
                 ),
             )
-        # NEW: Ensure ticker is not halted/delisted TODAY (price is valid and not NaN)
+
         valid_price_mask = pd.Series(True, index=day_features.index)
         if not self.df_close.empty and date_ts in self.df_close.index:
             prices_today = self.df_close.loc[date_ts]
@@ -109,11 +285,12 @@ class UniverseScreener:
             (day_features["RollMedDollarVol"] >= vol_cutoff)
             & (day_features["RollingStalePct"] <= thresholds.max_stale_pct)
             & (day_features["RollingSameVolCount"] <= thresholds.max_same_vol_count)
-            # NEW: Immediate death sensors
             & (
                 day_features["RecentStaleDays"] < 3
-            )  # Kick out if stale for 3 of the last 5 days
-            & (day_features["IsZeroPrice"] == 0)  # Kick out if price is 0.00 today
+            )  # magic number belongs in TradingConfig?
+            & (
+                day_features["IsZeroPrice"] == 0
+            )  # magic number belongs in TradingConfig?
             & valid_price_mask
         )
 
@@ -122,6 +299,7 @@ class UniverseScreener:
                 {
                     "date": date_ts,
                     "total_tickers_available": len(day_features),
+                    "excluded_non_equity_count": excluded_count,
                     "percentile_setting": thresholds.min_liquidity_percentile,
                     "final_cutoff_usd": vol_cutoff,
                     "tickers_passed": mask.sum(),
@@ -147,7 +325,6 @@ class UniverseScreener:
             idx = pd.IndexSlice
             feat_window = self.features_df.loc[idx[candidates, active_dates], :]
 
-            # Add .reindex(candidates) to force alignment with the input order
             obs_atrp = (
                 feat_window["ATRP"].groupby(level="Ticker").mean().reindex(candidates)
             )
@@ -164,9 +341,7 @@ class UniverseScreener:
                 candidates
             )
 
-            # Cast the result of .loc to a Series so Pylance knows it's a single row
             macro_snapshot = cast(pd.Series, self.macro_df.loc[decision_date])
-
             lookback_close = self.df_close.loc[full_window_dates, candidates]
 
             return MarketObservation(
@@ -174,8 +349,6 @@ class UniverseScreener:
                 lookback_returns=lookback_close.ffill().pct_change(fill_method=None),
                 atrp=obs_atrp,
                 trp=obs_trp,
-                # Use square brackets for guaranteed columns.
-                # This returns a pd.Series (one value per candidate).
                 atr=feat_now["ATR"],
                 rsi=feat_now["RSI"],
                 consistency=feat_now["Consistency"],
@@ -189,8 +362,6 @@ class UniverseScreener:
                 mom_252_21=feat_now["Mom_252_21"],
                 semidev_63=feat_now["SemiDev_63"],
                 trend_r2_63=feat_now["Trend_R2_63"],
-                # For macro_snapshot (a Series), indexing returns a scalar.
-                # Use float() to ensure Pylance knows it's a scalar float.
                 macro_trend=float(macro_snapshot["Macro_Trend"]),
                 macro_trend_vel=float(macro_snapshot["Macro_Trend_Vel_Z"]),
                 macro_vix_z=float(macro_snapshot["Macro_Vix_Z"]),

@@ -264,3 +264,48 @@ def test_alpha_cache_get_vision_missing_date(screener, mock_config):
     vision_df = cache.get_vision(missing_date)
 
     assert vision_df.empty
+
+
+# Drop in at bottom of tests/test_alpha_cache.py:
+def test_screener_excludes_etfs_cash_and_benchmark(tmp_path):
+    """Verifies UniverseScreener excludes CASH, dynamic benchmark, and manifest non-equities."""
+    from data_pipeline.screener import load_excluded_tickers
+
+    dates = pd.date_range("2026-01-01", periods=5, freq="B")
+    cfg = TradingConfig()
+    bm = cfg.benchmark
+    tickers = ["AAPL", "CASH", bm, "TQQQ", "SOXL"]
+
+    df_close = pd.DataFrame(100.0, index=dates, columns=tickers)
+    idx = pd.MultiIndex.from_product([tickers, dates], names=["Ticker", "Date"])
+    features_df = pd.DataFrame(index=idx)
+    features_df["RollMedDollarVol"] = 50_000_000.0
+    features_df["RollingStalePct"] = 0.0
+    features_df["RollingSameVolCount"] = 0.0
+    features_df["RecentStaleDays"] = 0.0
+    features_df["IsZeroPrice"] = 0
+
+    macro_df = pd.DataFrame({"Macro_Trend": 1.0}, index=dates)
+    manifest = tmp_path / cfg.excluded_tickers_filename
+    manifest.write_text("TQQQ\nSOXL\n", encoding="utf-8")
+
+    excluded = load_excluded_tickers(cfg, data_dir=tmp_path, require_manifest=True)
+    screener = UniverseScreener(
+        df_close=df_close,
+        features_df=features_df,
+        macro_df=macro_df,
+        trading_calendar=pd.DatetimeIndex(dates),
+        config=cfg,
+        excluded_tickers=excluded,
+    )
+    selected = screener.filter_universe(dates[0], cfg.thresholds)
+    assert selected == ["AAPL"]
+
+
+def test_load_excluded_tickers_fails_hard_when_manifest_missing(tmp_path):
+    """Fail-hard contract: Cache rebuild must error if required exclusion manifest is missing."""
+    from data_pipeline.screener import load_excluded_tickers
+
+    cfg = TradingConfig()
+    with pytest.raises(FileNotFoundError):
+        load_excluded_tickers(cfg, data_dir=tmp_path, require_manifest=True)

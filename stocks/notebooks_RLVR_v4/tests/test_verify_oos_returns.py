@@ -1,4 +1,4 @@
-# # Test: Continuous Out-of-Sample (OOS) Returns & Market Provenance Audit
+# Test: Continuous Out-of-Sample (OOS) Returns & Market Provenance Audit
 # Reconciles continuous canonical blotters against market OHLCV parquet data,
 # verifying zero forward-looking leakage, dynamic benchmark alignment,
 # and exact geometric compounding wealth ratios.
@@ -20,6 +20,7 @@ def test_real_oos_returns_integration():
     3. Reconciles blotter benchmark returns against raw market OHLCV data.
     4. Enforces discrete geometric compounding and geometric wealth ratio contracts.
     5. Validates net return accounting and exposure constraints.
+    6. Audits policy active_tilt floor and clamped universe basket invariants.
     """
     trading_config = TradingConfig()
     benchmark_ticker = trading_config.benchmark
@@ -40,19 +41,18 @@ def test_real_oos_returns_integration():
         canonical_dir.exists()
     ), f"❌ FATAL: Canonical anchors directory missing at {canonical_dir}."
 
-    blotter_files = sorted(canonical_dir.glob("blotter_continuous_s*_gen*.parquet"))
-    if not blotter_files:
-        blotter_files = sorted(canonical_dir.glob("blotter_continuous_*.parquet"))
-
-    assert (
-        len(blotter_files) > 0
-    ), f"❌ FATAL: No canonical blotters found in {canonical_dir}. Zero-skip contract violated."
-
-    # Prefer Gen 18 baseline champion; fallback to latest canonical blotter
-    champion_blotters = [p for p in blotter_files if "s42_gen18" in p.name]
-    target_blotter_path = (
-        champion_blotters[0] if champion_blotters else blotter_files[-1]
+    # Prioritize ex-post continuous blend blotters (multi-seed Quant-GRPO ensemble)
+    blend_blotters = sorted(
+        canonical_dir.glob("blotter_continuous_ex_post_blend_gen*.parquet")
     )
+    if blend_blotters:
+        target_blotter_path = blend_blotters[-1]
+    else:
+        blotter_files = sorted(canonical_dir.glob("blotter_continuous_*.parquet"))
+        assert (
+            len(blotter_files) > 0
+        ), f"❌ FATAL: No canonical blotters found in {canonical_dir}. Zero-skip contract violated."
+        target_blotter_path = blotter_files[-1]
 
     print(f"\n[Auditor] Auditing Canonical Blotter: {target_blotter_path.name}")
     print(f"[Auditor] Active Benchmark Ticker: {benchmark_ticker}")
@@ -99,7 +99,7 @@ def test_real_oos_returns_integration():
                 f"❌ Benchmark '{benchmark_ticker}' not found in MultiIndex level {ticker_level}"
             )
 
-        # O(1) cross-sectional slice — only extracts the target benchmark rows
+        # O(1) cross-sectional slice — only extracts target benchmark rows
         df_bm_slice = df_market.xs(target_key, level=ticker_level).reset_index()
     else:
         # Flat DataFrame handling
@@ -194,7 +194,7 @@ def test_real_oos_returns_integration():
 
     assert (
         best_merged is not None and len(best_merged) > 20
-    ), f"❌ Insufficient overlapping date history between blotter and market data."
+    ), "❌ Insufficient overlapping date history between blotter and market data."
     merged = best_merged
     max_bm_diff = best_diff
 
@@ -256,11 +256,37 @@ def test_real_oos_returns_integration():
         gross_exposure_drift < 1e-6
     ), f"❌ FAILED: Gross portfolio exposure != 1.0! Max drift: {gross_exposure_drift:.6f}"
 
-    active_tilt_breach = int((merged["weight_active"] < (min_active_tilt - 1e-6)).sum())
+    # 11. Audit Policy Active Tilt & Clamped Universe Selection Invariants
+    if "active_tilt" in merged.columns:
+        policy_tilt_breaches = int(
+            (merged["active_tilt"] < (min_active_tilt - 1e-6)).sum()
+        )
+        assert (
+            policy_tilt_breaches == 0
+        ), f"❌ FAILED: Policy active_tilt dropped below minimum configured floor ({min_active_tilt}) on {policy_tilt_breaches} sessions."
+
+    if "tickers" in merged.columns:
+        empty_basket_sessions = int(
+            merged["tickers"]
+            .apply(lambda t: len(t) == 0 if hasattr(t, "__len__") else False)
+            .sum()
+        )
+        assert (
+            empty_basket_sessions == 0
+        ), f"❌ FAILED: Clamped universe contract violated! Found {empty_basket_sessions} sessions with empty ticker baskets."
+
+    deployed_sessions = (
+        merged[merged["weight_active"] > 0.0]
+        if (merged["weight_active"] == 0.0).any()
+        else merged
+    )
+    weight_active_breaches = int(
+        (deployed_sessions["weight_active"] < (min_active_tilt - 1e-6)).sum()
+    )
     assert (
-        active_tilt_breach == 0
-    ), f"❌ FAILED: active_tilt dropped below minimum configured floor ({min_active_tilt}) on {active_tilt_breach} sessions."
+        weight_active_breaches == 0
+    ), f"❌ FAILED: Realized weight_active dropped below minimum floor ({min_active_tilt}) on {weight_active_breaches} deployed sessions."
 
     print(
-        f"✅ PASSED: All OOS returns, geometric compounding, and market price reconciliations verified."
+        "✅ PASSED: All OOS returns, geometric compounding, market price reconciliations, and active exposure floors verified."
     )

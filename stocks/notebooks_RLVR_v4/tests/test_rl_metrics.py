@@ -100,8 +100,8 @@ def test_environment_alpha_and_slippage(dummy_environment_data):
     assert len(info0["tickers"]) == 5
     assert info0["slippage_daily_simple_loss"] == 0.0
     assert info0["equity_exposure"] == 1.0
-    assert info0["weight_active"] == 1.0
-    assert info0["weight_benchmark"] == 0.0
+    assert info0["weight_active"] == 0.0
+    assert info0["weight_benchmark"] == 1.0
     assert info0["weight_cash"] == 0.0
     assert np.isclose(info0["net_daily_simple_ret"], 0.0050)
     assert np.isclose(info0["alpha_daily_simple_ret"], 0.0)
@@ -163,6 +163,8 @@ def test_selection_logic_dynamic_boundaries():
     assert active_tilt == 0.0
 
     # CASE 2: Maximum Action [+1.0]
+    # max_allowed_offset = max(0, int(200 * 0.5) - 20) = 80
+    # Clamps offset so [offset : offset + width] = [80 : 100] never exceeds 50th percentile
     action_max = np.full(num_features + 4, 1.0)
     *_, offset, width, equity_exposure, active_tilt, _, _ = SelectionLogic.apply_action(
         ensemble,
@@ -173,12 +175,14 @@ def test_selection_logic_dynamic_boundaries():
         max_cash_pct=1.0,
         min_active_tilt=0.0,
     )
-    assert offset == 100
+    assert offset == 80
     assert width == 20
     assert equity_exposure == 1.0
     assert active_tilt == 1.0
 
     # CASE 3: Neutral Action [0.0]
+    # width = 10, max_allowed_offset = max(0, int(200 * 0.5) - 10) = 90
+    # np.interp(0.0, [-1.0, 1.0], [0, 90]) = 45
     action_mid = np.full(num_features + 4, 0.0)
     *_, offset, width, equity_exposure, active_tilt, _, _ = SelectionLogic.apply_action(
         ensemble,
@@ -189,7 +193,7 @@ def test_selection_logic_dynamic_boundaries():
         max_cash_pct=1.0,
         min_active_tilt=0.0,
     )
-    assert offset == 50
+    assert offset == 45
     assert width == 10
     assert equity_exposure == 0.5
     assert active_tilt == 0.5

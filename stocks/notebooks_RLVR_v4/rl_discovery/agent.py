@@ -1,11 +1,14 @@
 """
-Continuous Action Actor-Critic Network for PPO.
-Equipped with LayerNorm, bounded logstd exploration floor, authoritative Tanh mean projection,
-exact Tobit censored Gaussian likelihood with boundary tail clipping, and full static typing compliance.
+rl_discovery/agent.py
+
+Continuous Action Actor Network for Quant GRPO (Group Relative Policy Optimization).
+Decoupled from parametric value networks (V(s)) in favor of non-parametric group tournaments.
+Equipped with LayerNorm trunks, bounded logstd exploration noise, authoritative Tanh mean projection,
+exact Tobit censored Gaussian likelihood with boundary tail clipping, and full static typing.
 """
 
 import math
-from typing import List, Optional, Sequence, Tuple, cast
+from typing import List, Optional, Sequence, Tuple, Union, cast
 import torch
 import torch.nn as nn
 from torch.distributions.normal import Normal
@@ -25,9 +28,10 @@ def layer_init(
 
 class AbsoluteZeroAgent(nn.Module):
     """
-    Continuous Action Actor-Critic Network for PPO.
+    Continuous Action Actor Network for Quant GRPO.
     Uses Boundary-Accessible Rescaled Projection allowing exact corner solutions
     at -1.0 and +1.0 while maintaining smooth sub-boundary gradients.
+    Decoupled: Zero critic parameters, zero value heads.
     """
 
     def __init__(
@@ -35,9 +39,12 @@ class AbsoluteZeroAgent(nn.Module):
         obs_dim: int = 46,
         action_dim: int = 16,
         hidden_size: int = 256,
-        initial_logstd: float = -0.50,  # std ~ 0.6065 (Gen 11 Restored Contract)
+        initial_logstd: float = -0.50,  # std ~ 0.6065
     ):
         super().__init__()
+        self.obs_dim = obs_dim
+        self.action_dim = action_dim
+        self.hidden_size = hidden_size
 
         def make_hidden_block(in_features: int, out_features: int) -> nn.Sequential:
             return nn.Sequential(
@@ -45,13 +52,6 @@ class AbsoluteZeroAgent(nn.Module):
                 nn.LayerNorm(out_features),
                 nn.Tanh(),
             )
-
-        # CRITIC Network (State-Value Estimation V(s))
-        self.critic = nn.Sequential(
-            make_hidden_block(obs_dim, hidden_size),
-            make_hidden_block(hidden_size, hidden_size),
-            layer_init(nn.Linear(hidden_size, 1), std=1.0),
-        )
 
         # ACTOR Network (Linear representation trunk)
         self.actor_mean = nn.Sequential(
@@ -79,10 +79,6 @@ class AbsoluteZeroAgent(nn.Module):
         """Authoritative deterministic action for validation, OOS evaluation, and production."""
         return self.forward(x, deterministic=True)
 
-    def get_value(self, x: torch.Tensor) -> torch.Tensor:
-        """Estimates V(s) during rollout and evaluation."""
-        return self.critic(x)
-
     def get_distribution(self, x: torch.Tensor) -> Normal:
         """Constructs the action Normal distribution using authoritative projection."""
         action_mean = self.forward(x, deterministic=True)
@@ -100,7 +96,8 @@ class AbsoluteZeroAgent(nn.Module):
         - Right boundary (>= 1.0): log-CDF tail mass ln(Phi((mu - 1) / sigma)).
 
         Tail clipping with eps = 1e-4 (min log prob = ln(1e-4) ~ -9.2103) stabilizes
-        PPO probability ratios and resolves chronic clipping caused by extreme tail noise.
+        GRPO probability ratios and resolves chronic clipping caused by extreme tail noise.
+        Broadcasts seamlessly across any leading dimensions (B, G, action_dim).
         """
         mu = probs.loc
         sigma = probs.scale
@@ -129,11 +126,11 @@ class AbsoluteZeroAgent(nn.Module):
         )
         return censored_log_prob.sum(dim=-1)
 
-    def get_action_and_value(
+    def get_action_and_log_prob(
         self, x: torch.Tensor, action: Optional[torch.Tensor] = None
-    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
-        Computes action, exact censored log-probability, entropy, and value V(s).
+        Computes action, exact censored log-probability, and entropy.
         Clamps logstd dynamically to [-2.0, -0.2] (std in [0.135, 0.819]).
         """
         probs = self.get_distribution(x)
@@ -148,8 +145,80 @@ class AbsoluteZeroAgent(nn.Module):
             action,
             log_prob,
             probs.entropy().sum(dim=-1),
-            self.critic(x),
         )
+
+    def sample_group_actions(
+        self, x: torch.Tensor, group_size: int
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Vectorized sampling of G candidate actions for decision state x.
+
+        Parameters:
+            x: State tensor of shape (obs_dim,) or (B, obs_dim).
+            group_size: Tournament candidate count G.
+
+        Returns:
+            actions: Candidate action vectors of shape (group_size, action_dim)
+                     or (B, group_size, action_dim).
+            log_probs: Exact censored log probabilities of shape (group_size,)
+                       or (B, group_size).
+        """
+        is_1d = x.ndim == 1
+        if is_1d:
+            x = x.unsqueeze(0)
+
+        probs = self.get_distribution(x)
+        # Sample shape: (G, B, action_dim) -> permute to (B, G, action_dim)
+        raw_samples = probs.sample((group_size,))
+        actions = torch.clamp(raw_samples.permute(1, 0, 2), -1.0, 1.0)
+
+        b_size = x.shape[0]
+        # Clean PyTorch implicit broadcasting:
+        group_probs = Normal(probs.loc.unsqueeze(1), probs.scale.unsqueeze(1))
+
+        log_probs = self._compute_censored_log_prob(group_probs, actions)
+
+        if is_1d:
+            return actions.squeeze(0), log_probs.squeeze(0)
+        return actions, log_probs
+
+    def evaluate_actions(
+        self, x: torch.Tensor, actions: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Evaluates censored log-probabilities and policy entropy for given actions.
+
+        Parameters:
+            x: State tensor of shape (B, obs_dim).
+            actions: Action tensor of shape (B, G, action_dim) or (B, action_dim).
+
+        Returns:
+            log_probs: Log probabilities of shape (B, G) or (B,).
+            entropy: Policy entropy of shape (B,).
+        """
+        probs = self.get_distribution(x)
+        if actions.ndim == 3:
+            b, g, d = actions.shape
+            expanded_loc = probs.loc.unsqueeze(1).expand(b, g, d)
+            expanded_scale = probs.scale.unsqueeze(1).expand(b, g, d)
+            group_probs = Normal(expanded_loc, expanded_scale)
+            log_probs = self._compute_censored_log_prob(group_probs, actions)
+        else:
+            log_probs = self._compute_censored_log_prob(probs, actions)
+
+        entropy = probs.entropy().sum(dim=-1)
+        return log_probs, entropy
+
+    def get_value(self, x: torch.Tensor) -> torch.Tensor:
+        """Critic Elimination Diagnostic Guard."""
+        raise AttributeError(
+            "Quant GRPO Decoupling Contract: AbsoluteZeroAgent has no neural critic head V(s). "
+            "Group advantages are computed non-parametrically via VectorizedGroupSleeveOracle."
+        )
+
+
+# Direct Alias for Explicit Architecture Lineage
+AbsoluteZeroGRPOAgent = AbsoluteZeroAgent
 
 
 class CommitteeAgent(nn.Module):
@@ -157,7 +226,7 @@ class CommitteeAgent(nn.Module):
     Ex-Ante Multi-Seed Committee Ensemble.
     Averages deterministic continuous actions across pre-registered seed models:
         A_bar_t = (1 / M) * sum_{m=1}^M A_{m, t}
-    Provides full interface compatibility with AgentEvaluator.
+    Provides full interface compatibility with AgentEvaluator without critic dependencies.
     """
 
     def __init__(self, agents: List[AbsoluteZeroAgent]):
@@ -183,10 +252,6 @@ class CommitteeAgent(nn.Module):
             agent.get_deterministic_action(x) for agent in self.constituent_agents
         ]
         return torch.stack(actions, dim=0).mean(dim=0)
-
-    def get_value(self, x: torch.Tensor) -> torch.Tensor:
-        values = [agent.get_value(x) for agent in self.constituent_agents]
-        return torch.stack(values, dim=0).mean(dim=0)
 
     def eval(self) -> "CommitteeAgent":
         for agent in self.constituent_agents:

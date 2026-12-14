@@ -7,7 +7,7 @@ from core.settings import TradingConfig
 from rl_discovery.adapter import ObservationAdapter, RLVRGymEnv
 from rl_discovery.agent import AbsoluteZeroAgent
 from rl_discovery.environment import DiscoveryEnv
-from rl_discovery.trainer import RolloutBuffer
+from rl_discovery.trainer import GRPORolloutBuffer
 
 # =====================================================================
 # DETERMINISTIC TEST FIXTURES
@@ -111,8 +111,8 @@ def test_pure_active_alpha_basket(core_satellite_fixture):
     # Step 0: Order is pending. Zero active exposure. Holds benchmark beta shelter.
     _, reward0, terminated0, truncated0, info0 = env.step(action)
     assert not terminated0 and not truncated0
-    assert info0["weight_active"] == 1.0
-    assert info0["weight_benchmark"] == 0.0
+    assert info0["weight_active"] == 0.0
+    assert info0["weight_benchmark"] == 1.0
     assert info0["weight_cash"] == 0.0
     assert info0["slippage_daily_simple_loss"] == 0.0
     assert np.isclose(info0["net_daily_simple_ret"], 0.010)
@@ -333,41 +333,46 @@ def test_observation_tensor_dimension_and_benchmark_alignment(core_satellite_fix
 
 def test_agent_forward_pass_46_to_16():
     """
-    Audits the Neural Network architecture:
+    Audits the Neural Network architecture under Quant GRPO:
     Accepts 46-dim observations and outputs 16-dim actions.
+    Decoupled: Verifies get_action_and_log_prob outputs and get_value() fail-hard guard.
     """
     agent = AbsoluteZeroAgent(obs_dim=46, action_dim=16, hidden_size=256)
     dummy_obs = torch.randn(8, 46)
 
-    action, logprob, entropy, value = agent.get_action_and_value(dummy_obs)
+    action, logprob, entropy = agent.get_action_and_log_prob(dummy_obs)
 
     assert action.shape == (8, 16)
     assert logprob.shape == (8,)
     assert entropy.shape == (8,)
-    assert value.shape == (8, 1)
+
+    # Critic Decoupling Tripwire: AbsoluteZeroAgent must reject value queries loudly
+    with pytest.raises(AttributeError, match="Quant GRPO Decoupling Contract"):
+        agent.get_value(dummy_obs)
 
 
-def test_rollout_buffer_allocation_46_to_16():
+def test_grpo_rollout_buffer_allocation_46_to_16():
     """
-    Verifies RolloutBuffer correctly initializes and logs steps under
-    terminations and truncations separation.
+    Verifies GRPORolloutBuffer correctly allocates grouped tournament memory
+    and stores candidate actions across steps.
     """
-    buffer = RolloutBuffer(
-        num_steps=16, num_envs=4, obs_dim=46, action_dim=16, gamma=0.90
+    group_size = 8
+    buffer = GRPORolloutBuffer(
+        num_steps=16, group_size=group_size, obs_dim=46, action_dim=16, num_envs=4
     )
 
     assert buffer.obs.shape == (16, 4, 46)
-    assert buffer.actions.shape == (16, 4, 16)
-    assert buffer.rewards.shape == (16, 4)
+    assert buffer.actions.shape == (16, 4, group_size, 16)
+    assert buffer.logprobs.shape == (16, 4, group_size)
+    assert buffer.advantages.shape == (16, 4, group_size)
+    assert buffer.rewards.shape == (16, 4, group_size)
 
     buffer.add(
         obs=np.zeros((4, 46)),
-        action=torch.zeros((4, 16)),
-        logprob=torch.zeros(4),
-        reward=np.ones(4),
-        value=torch.zeros((4, 1)),
-        terminations=np.zeros(4),
-        truncations=np.zeros(4),
+        actions=torch.zeros((4, group_size, 16)),
+        logprobs=torch.zeros((4, group_size)),
+        advantages=torch.zeros((4, group_size)),
+        rewards=torch.zeros((4, group_size)),
     )
 
     assert buffer.step == 1

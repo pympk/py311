@@ -1,8 +1,8 @@
-import pandas as pd
 import numpy as np
+import pandas as pd
+from typing import Dict, List, Optional, Union
 
-from typing import List
-from core.settings import TradingConfig
+from core.quant import QuantUtils
 
 
 class AlphaLogic:
@@ -21,9 +21,7 @@ class AlphaLogic:
         if valid_returns.empty:
             return 0.0
 
-        # .to_numpy() guarantees a single scalar float from .mean()
         arith_mean = float(valid_returns.to_numpy().mean())
-
         return float(np.log1p(arith_mean))
 
     @staticmethod
@@ -52,9 +50,11 @@ class SelectionLogic:
         min_basket_width: int = 1,
         max_cash_pct: float = 0.0,
         min_active_tilt: float = 0.0,
+        stock_betas: Optional[Union[pd.Series, np.ndarray, Dict[str, float]]] = None,
+        factor_beta_ortho_mode: str = "none",
     ) -> tuple:
         """
-        Vectorized Matrix Multiplication + Sorting + Strict Dynamic Tri-Asset Allocation.
+        Fast-Path NumPy Matrix Multiplication + Sorting + Strict Dynamic Tri-Asset Allocation.
         Action vector strictly matches K (feature count) + 4 control dimensions:
           [w_1, ..., w_K, offset_ctrl, width_ctrl, equity_exposure_ctrl, active_tilt_ctrl]
         """
@@ -77,18 +77,12 @@ class SelectionLogic:
 
         # 2. Extract & L2-Normalize Alpha Feature Weights
         weights = clipped_action[:num_features]
-        norm = np.linalg.norm(weights)
+        norm = float(np.linalg.norm(weights))
         if norm > 1e-6:
             weights = weights / norm
 
         # 3. Decode Dynamic Controls (Strict K+4 dimensions)
         universe_size = len(ensemble)
-        max_allowed_offset = int(universe_size * rank_max_offset_percentile)
-
-        offset = int(
-            np.interp(clipped_action[-4], [-1.0, 1.0], [0, max_allowed_offset])
-        )
-        # Bounded basket width between [min_basket_width, rank_max_width]
         width = int(
             np.interp(
                 clipped_action[-3],
@@ -96,28 +90,64 @@ class SelectionLogic:
                 [min_basket_width, rank_max_width],
             )
         )
+        # Clamps offset so [offset : offset + width] never overshoots the universe boundary
+        max_allowed_offset = max(
+            0, int(universe_size * rank_max_offset_percentile) - width
+        )
+        offset = int(
+            np.interp(clipped_action[-4], [-1.0, 1.0], [0, max_allowed_offset])
+        )
+
         min_equity = max(0.0, min(1.0, 1.0 - max_cash_pct))
         equity_exposure = float(
             np.interp(clipped_action[-2], [-1.0, 1.0], [min_equity, 1.0])
         )
-        # Bounded active tilt between [min_active_tilt, 1.0]
         active_tilt = float(
             np.interp(clipped_action[-1], [-1.0, 1.0], [min_active_tilt, 1.0])
         )
 
-        # 4. Clean NaNs, Cross-Sectional Factor Equalization (Z-Score) & Vectorized Scoring
-        # Enforce Factor Variance Equalization Rule: Z = clip((f - mu) / max(sigma, 1e-8), -4.0, 4.0)
-        clean_ensemble = ensemble.fillna(0.0)
-        vals = clean_ensemble.to_numpy(dtype=np.float64)
-        mu = np.mean(vals, axis=0, keepdims=True)
-        sigma = np.std(vals, axis=0, keepdims=True)
-        z_scores = np.clip((vals - mu) / np.maximum(sigma, 1e-8), -4.0, 4.0)
+        # 4. Align optional stock betas for cross-sectional factor orthogonalization
+        stock_betas_arr: Optional[np.ndarray] = None
+        if stock_betas is not None:
+            if isinstance(stock_betas, pd.Series):
+                stock_betas_arr = (
+                    stock_betas.reindex(ensemble.index)
+                    .fillna(1.0)
+                    .to_numpy(dtype=np.float64)
+                )
+            elif isinstance(stock_betas, dict):
+                stock_betas_arr = np.array(
+                    [float(stock_betas.get(t, 1.0)) for t in ensemble.index],
+                    dtype=np.float64,
+                )
+            elif isinstance(stock_betas, np.ndarray):
+                stock_betas_arr = np.asarray(stock_betas, dtype=np.float64)
+            if stock_betas_arr is not None:
+                stock_betas_arr = np.where(
+                    np.isfinite(stock_betas_arr), stock_betas_arr, 1.0
+                )
 
-        scores = pd.Series(z_scores @ weights, index=clean_ensemble.index)
-        sorted_tickers = scores.sort_values(ascending=False)
+        # 5. Cross-Sectional Factor Equalization (Z-Score) + Optional Beta Orthogonalization
+        z_scores = QuantUtils.standardize_and_orthogonalize_factors(
+            values=ensemble.to_numpy(dtype=np.float64),
+            stock_betas=stock_betas_arr,
+            ortho_mode=factor_beta_ortho_mode,
+            z_clip=4.0,
+        )
 
-        top_3 = sorted_tickers.index[:3].tolist()
-        selected = sorted_tickers.index[offset : offset + width].tolist()
+        raw_scores = np.asarray(z_scores @ weights, dtype=np.float64)
+        sorted_indices = np.argsort(-raw_scores, kind="stable")
+
+        tickers = ensemble.index
+        top_3 = tickers[sorted_indices[:3]].tolist()
+        selected = tickers[sorted_indices[offset : offset + width]].tolist()
+
+        max_score = (
+            float(raw_scores[sorted_indices[0]]) if len(sorted_indices) > 0 else 0.0
+        )
+        min_score = (
+            float(raw_scores[sorted_indices[-1]]) if len(sorted_indices) > 0 else 0.0
+        )
 
         return (
             selected,
@@ -126,9 +156,6 @@ class SelectionLogic:
             width,
             equity_exposure,
             active_tilt,
-            float(scores.max()) if not scores.empty else 0.0,
-            float(scores.min()) if not scores.empty else 0.0,
+            max_score,
+            min_score,
         )
-
-
-#####################

@@ -2,6 +2,7 @@ import pytest
 import numpy as np
 import pandas as pd
 from rl_discovery.adapter import ObservationAdapter, RLVRGymEnv
+from typing import Any, List, cast
 
 
 def test_observation_adapter_integrity():
@@ -81,7 +82,7 @@ def test_gym_wrapper_compliance():
         np.random.randn(2, 10), index=pd.to_datetime(["2024-01-01", "2024-01-02"])
     )
 
-    env = RLVRGymEnv(MockDiscoveryEnv(), mock_macro)
+    env = RLVRGymEnv(cast(Any, MockDiscoveryEnv()), mock_macro)
 
     obs, info = env.reset()
     assert env.observation_space.contains(
@@ -98,3 +99,68 @@ def test_gym_wrapper_compliance():
     assert isinstance(terminated, bool)
     assert isinstance(truncated, bool)
     assert isinstance(step_info, dict)
+
+
+def test_parallel_chan_scaler_merge_and_sync_across_workers():
+    """
+    Independent Mathematical Invariant (P1-004):
+    Merging 8 workers across 2 epochs with a warm-start prior:
+    1. Matches exact independent np.mean/np.var over the combined stream.
+    2. Never double-counts the warm-start prior count.
+    3. Resets per-worker deltas and broadcasts identical state back to all workers.
+    """
+    import gymnasium as gym
+    from rl_discovery.adapter import ObservationScaler, sync_vector_env_scalers
+
+    rng = np.random.default_rng(77)
+    dim = 6
+    prior_obs = rng.normal(2.0, 1.5, size=(100, dim))
+    prior_scaler = ObservationScaler(shape=(dim,))
+    for row in prior_obs:
+        prior_scaler.transform(row, update=True)
+    base_state = prior_scaler.get_state()
+
+    class _DummyScalerEnv(gym.Env):
+        def __init__(self, init_state):
+            super().__init__()
+            self.observation_space = gym.spaces.Box(
+                -np.inf, np.inf, shape=(dim,), dtype=np.float32
+            )
+            self.action_space = gym.spaces.Box(-1.0, 1.0, shape=(2,), dtype=np.float32)
+            self.scaler = ObservationScaler(shape=(dim,))
+            self.scaler.load_state(init_state)
+
+        def reset(self, seed=None, options=None):
+            return np.zeros(dim, dtype=np.float32), {}
+
+        def step(self, action):
+            return np.zeros(dim, dtype=np.float32), 0.0, False, False, {}
+
+    vec_env = gym.vector.SyncVectorEnv(
+        [lambda: _DummyScalerEnv(base_state) for _ in range(8)]
+    )
+    dummy_envs = cast(List[_DummyScalerEnv], vec_env.envs)
+    all_new_obs = []
+    synced = base_state
+    for _epoch in range(2):
+        for rank, env in enumerate(dummy_envs):
+            batch = rng.normal(-3.0 if rank < 4 else 5.0, 2.0, size=(15, dim))
+            all_new_obs.append(batch)
+            for row in batch:
+                env.scaler.transform(row, update=True)
+        synced = sync_vector_env_scalers(vec_env, synced)
+
+    full_stream = np.vstack([prior_obs] + all_new_obs)
+    assert synced["count"] == pytest.approx(100.0 + 2 * 8 * 15 + 1e-4, abs=1e-6)
+    assert np.allclose(synced["mean"], np.mean(full_stream, axis=0), atol=1e-4)
+    merged_var = synced["var"] / synced["count"]
+    expected_var = (
+        1.0 + np.sum((full_stream - np.mean(full_stream, axis=0)) ** 2, axis=0)
+    ) / (len(full_stream) + 1e-4)
+    assert np.allclose(merged_var, expected_var, atol=1e-4)
+
+    for env in dummy_envs:
+        assert env.scaler._delta_count == 0.0
+        assert np.array_equal(env.scaler.mean, synced["mean"])
+        assert np.array_equal(env.scaler.var, synced["var"])
+    vec_env.close()

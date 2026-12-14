@@ -1,0 +1,387 @@
+{
+  "generation": 59,
+  "timestamp_utc": "2026-12-14T03:34:48.018068+00:00",
+  "verdict": "REFUTED",
+  "seeds": [
+    42,
+    101,
+    777,
+    26,
+    115,
+    655
+  ],
+  "dev_oos_firewall": {
+    "max_chunk": 2,
+    "is_full_horizon": false,
+    "lockbox_sealed": true
+  },
+  "hardware_provenance": {
+    "consolidation_host": {
+      "cpu_type": "GenuineIntel",
+      "cpu_model": "Intel64 Family 6 Model 58 Stepping 9, GenuineIntel",
+      "platform": "win32",
+      "torch_version": "2.6.0+cpu",
+      "timestamp_utc": "2026-12-14T03:34:47.370398+00:00"
+    },
+    "sub_batch_a": {
+      "cpu_type": "GenuineIntel",
+      "cpu_model": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+      "platform": "linux",
+      "torch_version": "2.14.1+cpu",
+      "device_name": "CPU",
+      "timestamp_utc": "2026-12-13T03:17:01.671305+00:00"
+    },
+    "sub_batch_b": {
+      "cpu_type": "GenuineIntel",
+      "cpu_model": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+      "platform": "linux",
+      "torch_version": "2.14.1+cpu",
+      "device_name": "CPU",
+      "timestamp_utc": "2026-12-13T03:19:44.535275+00:00"
+    }
+  },
+  "data_lineage": {
+    "cache_file": "alpha_cache_41d_2015.parquet",
+    "sessions": 745,
+    "start_date": "2022-03-25",
+    "end_date": "2025-03-20",
+    "calendar_start": "2022-03-25",
+    "calendar_end": "2025-03-20"
+  },
+  "chunk_specs": [
+    {
+      "chunk_id": 0,
+      "name": "Chunk_0_Base_Pretraining",
+      "train_start": "2016-01-04",
+      "train_end": "2022-03-24",
+      "hist_cutoff_date": null,
+      "deploy_start": "2022-03-25",
+      "deploy_end": "2023-03-24",
+      "is_base": true,
+      "epochs": 90,
+      "warmup_epochs": 25,
+      "min_epochs": 90,
+      "patience": 30,
+      "lr": 0.0002,
+      "kl_ref_coef": 0.0,
+      "stratified_sampling": false
+    },
+    {
+      "chunk_id": 1,
+      "name": "Chunk_1_FineTune_Y1",
+      "train_start": "2016-01-04",
+      "train_end": "2023-03-24",
+      "hist_cutoff_date": "2022-03-24",
+      "deploy_start": "2023-03-25",
+      "deploy_end": "2024-03-24",
+      "is_base": false,
+      "epochs": 15,
+      "warmup_epochs": 0,
+      "min_epochs": 15,
+      "patience": 15,
+      "lr": 2e-05,
+      "kl_ref_coef": 0.05,
+      "stratified_sampling": true
+    },
+    {
+      "chunk_id": 2,
+      "name": "Chunk_2_FineTune_Y2",
+      "train_start": "2016-01-04",
+      "train_end": "2024-03-24",
+      "hist_cutoff_date": "2023-03-24",
+      "deploy_start": "2024-03-25",
+      "deploy_end": "2025-03-24",
+      "is_base": false,
+      "epochs": 15,
+      "warmup_epochs": 0,
+      "min_epochs": 15,
+      "patience": 15,
+      "lr": 2e-05,
+      "kl_ref_coef": 0.05,
+      "stratified_sampling": true
+    }
+  ],
+  "trading_config": {
+    "benchmark_ticker": "SPY",
+    "calendar_ticker": "SPY",
+    "handle_zeros_as_nan": true,
+    "max_data_gap_ffill": 1,
+    "nan_price_replacement": NaN,
+    "annual_period": 252,
+    "atr_period": 14,
+    "rsi_period": 14,
+    "range_pos_period": 20,
+    "win_5d": 5,
+    "win_21d": 21,
+    "win_63d": 63,
+    "win_126d": 126,
+    "win_252d": 252,
+    "feature_zscore_clip": 4.0,
+    "feature_ratio_clip": 10.0,
+    "quality_window": 252,
+    "quality_min_periods": 126,
+    "strategy_params": {
+      "standard_confidence": 1.0,
+      "strong_confidence": 1.5,
+      "extreme_confidence": 2.5,
+      "rsi_overbought": 70,
+      "rsi_oversold": 30,
+      "range_high": 0.8,
+      "range_low": 0.2
+    },
+    "thresholds": {
+      "min_median_dollar_volume": 1000000,
+      "min_liquidity_percentile": 0.4,
+      "max_stale_pct": 0.05,
+      "max_same_vol_count": 10
+    },
+    "holding_period": 5,
+    "rank_max_offset_percentile": 1.0,
+    "rank_max_width": 10,
+    "min_basket_width": 5,
+    "max_cash_pct": 0.0,
+    "min_active_tilt": 0.2,
+    "exclude_non_equities": true,
+    "excluded_tickers_filename": "excluded_non_equity_tickers.txt",
+    "beta_window": 41,
+    "beta_clip_min": 0.2,
+    "beta_clip_max": 5.0,
+    "beta_penalty_lambda": 0.0005,
+    "beta_penalty_power": 1.0,
+    "beta_corridor_low": 0.9,
+    "beta_corridor_high": 1.25,
+    "factor_beta_ortho_mode": "log",
+    "val_fitness_mode": "beta_neutral",
+    "enable_structural_beta_budget": false,
+    "randomize_start": false,
+    "episode_steps": 0,
+    "slippage_rate": 0.001,
+    "loss_aversion_penalty": 0.0,
+    "upside_alpha_mult": 1.0,
+    "clip_coef": 0.2,
+    "max_grad_norm": 0.5,
+    "grpo_epochs": 4,
+    "num_steps": 128,
+    "num_envs": 8,
+    "group_size": 8,
+    "mini_batch_size": 256,
+    "learning_rate": 0.0002,
+    "entropy_coef": 0.005,
+    "entropy_coef_start": 0.005,
+    "entropy_coef_end": 0.0005,
+    "benchmark": "SPY"
+  },
+  "institutional_scorecard": {
+    "gate_multi_seed_consistency": {
+      "pass": false,
+      "cand_sharpe_std": 0.1739620088988692,
+      "threshold": 0.15
+    },
+    "gate_information_ratio": {
+      "pass": false,
+      "cand_ir": 0.28702096844945485,
+      "threshold": 0.5
+    },
+    "gate_drawdown_defense": {
+      "pass": true,
+      "cand_mdd": -0.21760640822077884,
+      "threshold": -0.25
+    },
+    "gate_beta_discipline": {
+      "pass": true,
+      "cand_beta": 1.2128890425846153,
+      "corridor": [
+        0.9,
+        1.25
+      ]
+    },
+    "gate_ensemble_synergy": {
+      "pass": true,
+      "div_ratio": 1.1021549993427868,
+      "threshold": 1.05
+    }
+  },
+  "blend_metrics": {
+    "total_return": 0.39055004738647314,
+    "bm_total_return": 0.2967901386056684,
+    "excess_return": 0.09375990878080476,
+    "sharpe_ratio": 0.5778835744473303,
+    "sortino_ratio": 0.433730471222019,
+    "information_ratio": 0.28702096844945485,
+    "max_drawdown": -0.21760640822077884,
+    "beta": 1.2128890425846153,
+    "sessions": 745
+  },
+  "constituent_metrics": {
+    "42": {
+      "total_return": 0.16108951226452994,
+      "bm_total_return": 0.2967901386056684,
+      "excess_return": -0.13570062634113844,
+      "sharpe_ratio": 0.362012605184373,
+      "sortino_ratio": -0.6823288120801978,
+      "information_ratio": -0.46625619759208725,
+      "max_drawdown": -0.1936569922785157,
+      "beta": 1.0184139249486985,
+      "sessions": 745
+    },
+    "101": {
+      "total_return": 0.39881181471145455,
+      "bm_total_return": 0.2967901386056684,
+      "excess_return": 0.10202167610578616,
+      "sharpe_ratio": 0.5298463976852898,
+      "sortino_ratio": 0.3736637253809359,
+      "information_ratio": 0.26924738818668725,
+      "max_drawdown": -0.22706423239391246,
+      "beta": 1.301081137061738,
+      "sessions": 745
+    },
+    "777": {
+      "total_return": 0.7727280274332291,
+      "bm_total_return": 0.2967901386056684,
+      "excess_return": 0.4759378888275607,
+      "sharpe_ratio": 0.8168254722196233,
+      "sortino_ratio": 0.9977894354707814,
+      "information_ratio": 0.6628005941923498,
+      "max_drawdown": -0.23493251312641614,
+      "beta": 1.2342204859097612,
+      "sessions": 745
+    },
+    "26": {
+      "total_return": 0.34834180587013,
+      "bm_total_return": 0.2967901386056684,
+      "excess_return": 0.05155166726446159,
+      "sharpe_ratio": 0.48812671273190394,
+      "sortino_ratio": 0.26161264084924507,
+      "information_ratio": 0.20217393827484179,
+      "max_drawdown": -0.3130588663417121,
+      "beta": 1.2492653339692554,
+      "sessions": 745
+    },
+    "115": {
+      "total_return": 0.36715477860567014,
+      "bm_total_return": 0.2967901386056684,
+      "excess_return": 0.07036464000000175,
+      "sharpe_ratio": 0.5960874960845499,
+      "sortino_ratio": 0.3523924091221113,
+      "information_ratio": 0.2268461288494843,
+      "max_drawdown": -0.2008301645387004,
+      "beta": 1.06944926011119,
+      "sessions": 745
+    },
+    "655": {
+      "total_return": 0.19062950523758926,
+      "bm_total_return": 0.2967901386056684,
+      "excess_return": -0.10616063336807913,
+      "sharpe_ratio": 0.3428344975111269,
+      "sortino_ratio": 0.06029002306933171,
+      "information_ratio": 0.04398328912550924,
+      "max_drawdown": -0.2722051290856922,
+      "beta": 1.4049041135070486,
+      "sessions": 745
+    }
+  },
+  "diversification_ratio": 1.1021549993427868,
+  "learning_health": {
+    "dev_oos_cutoff": "2025-03-24",
+    "param_cos_drift_c0_to_latest_dev": 1.8070749968364847e-05,
+    "action_sensitivity": {
+      "std_t_mean": 0.32266896972547426,
+      "std_t_min": 0.10128317077305436,
+      "std_t_max": 0.7847798191810035
+    },
+    "exploration_health": {
+      "unpinned_logstd_pct": 100.0,
+      "logstd_min": -0.5567373633384705,
+      "logstd_max": -0.47418296337127686,
+      "tournament_return_std_mean": 0.0029905852214950654
+    },
+    "val_to_deploy_calibration": {
+      "mean_abs_beta_gap": 0.14189682464056586,
+      "mean_val_ir": 2.059860357430887,
+      "mean_deploy_ir": 0.08682014177775121,
+      "ir_deploy_over_val": 0.042148557043952053
+    },
+    "behavioral_diversity": {
+      "num_pairs": 15,
+      "pairwise_active_ret_corr": 0.48676626626961955,
+      "pairwise_jaccard": 0.022276732712974322
+    },
+    "frozen_c0_counterfactual": {
+      "mean_seed_delta_ir_adapt": -0.10866650275156342,
+      "mean_act_cos_drift": 0.008440320359748165,
+      "mean_jaccard_c0_vs_wf": 0.26459385428639465,
+      "per_seed": {
+        "42": {
+          "ir_wf": -0.8719078974739429,
+          "ir_c0": -0.7080703705960412,
+          "delta_ir_adapt": -0.16383752687790176,
+          "act_cos_drift": 0.0036519725179824324,
+          "jaccard_c0_vs_wf": 0.17361222446907928
+        },
+        "101": {
+          "ir_wf": -0.09659799566723506,
+          "ir_c0": 0.09489379597077424,
+          "delta_ir_adapt": -0.1914917916380093,
+          "act_cos_drift": 0.007975895409566934,
+          "jaccard_c0_vs_wf": 0.2529239018150309
+        },
+        "777": {
+          "ir_wf": 0.7341416188221103,
+          "ir_c0": 0.6925199150627066,
+          "delta_ir_adapt": 0.04162170375940366,
+          "act_cos_drift": 0.0003999494827852764,
+          "jaccard_c0_vs_wf": 0.589453501247856
+        },
+        "26": {
+          "ir_wf": 0.35086018796831503,
+          "ir_c0": 0.42938383832678073,
+          "delta_ir_adapt": -0.0785236503584657,
+          "act_cos_drift": 0.008124538876012334,
+          "jaccard_c0_vs_wf": 0.20680568871093066
+        },
+        "115": {
+          "ir_wf": 0.05939678246161762,
+          "ir_c0": -0.3499407478910791,
+          "delta_ir_adapt": 0.4093375303526967,
+          "act_cos_drift": 0.009111684159054705,
+          "jaccard_c0_vs_wf": 0.21139125211705856
+        },
+        "655": {
+          "ir_wf": -0.7066385946809158,
+          "ir_c0": -0.03753331293381182,
+          "delta_ir_adapt": -0.669105281747104,
+          "act_cos_drift": 0.021377881713087302,
+          "jaccard_c0_vs_wf": 0.15337655735841219
+        }
+      },
+      "sessions": 496,
+      "blend_ir_wf": 0.0477644490390803,
+      "blend_ir_c0": 0.16831737436761468,
+      "blend_delta_ir_adapt": -0.12055292532853437
+    }
+  },
+  "artifacts": {
+    "master_blend_blotter": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\blotter_continuous_ex_post_blend_gen59.parquet",
+    "canonical_blend_blotter": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\blotter_continuous_ex_post_blend_gen59.parquet",
+    "checkpoints": {
+      "chunk0_s42": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk0_s42_champion.pt",
+      "chunk0_s101": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk0_s101_champion.pt",
+      "chunk0_s777": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk0_s777_champion.pt",
+      "chunk0_s26": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk0_s26_champion.pt",
+      "chunk0_s115": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk0_s115_champion.pt",
+      "chunk0_s655": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk0_s655_champion.pt",
+      "chunk1_s42": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk1_s42_champion.pt",
+      "chunk1_s101": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk1_s101_champion.pt",
+      "chunk1_s777": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk1_s777_champion.pt",
+      "chunk1_s26": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk1_s26_champion.pt",
+      "chunk1_s115": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk1_s115_champion.pt",
+      "chunk1_s655": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk1_s655_champion.pt",
+      "chunk2_s42": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk2_s42_champion.pt",
+      "chunk2_s101": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk2_s101_champion.pt",
+      "chunk2_s777": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk2_s777_champion.pt",
+      "chunk2_s26": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk2_s26_champion.pt",
+      "chunk2_s115": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk2_s115_champion.pt",
+      "chunk2_s655": "C:\\Users\\ping\\Files_win10\\python\\py311\\stocks\\notebooks_RLVR_v4\\output\\model_checkpoints\\walk_forward_gen59\\model_chunk2_s655_champion.pt"
+    }
+  }
+}

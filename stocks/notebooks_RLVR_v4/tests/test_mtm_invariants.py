@@ -67,49 +67,49 @@ def test_tripwire_constant_one_over_h_sleeve_allocation():
     )
 
 
-import torch
-from rl_discovery.trainer import RolloutBuffer
+from core.oracle import VectorizedGroupSleeveOracle
 
 
-def test_tripwire_gae_truncation_bootstrapping():
-    """TRIPWIRE: Truncation must NOT zero out future value in GAE advantage."""
-    buf = RolloutBuffer(
-        num_steps=2,
-        num_envs=1,
-        obs_dim=4,
-        action_dim=2,
-        gamma=0.90,
-        gae_lambda=0.95,
+def test_tripwire_group_advantage_zero_sum_parity():
+    """
+    TRIPWIRE (Quant-GRPO): Non-parametric tournament advantages must satisfy strict
+    zero-sum parity relative to date T peer realizations:
+        sum_{g=1}^G A_{T, g} == 0.0
+    Permanently replaces temporal value bootstrapping with hermetic cross-sectional competition.
+    """
+    H = 3
+    config = TradingConfig(holding_period=H, slippage_rate=0.0)
+    oracle = VectorizedGroupSleeveOracle(config=config)
+
+    tickers = ["STOCK_A", "STOCK_B", "STOCK_C"]
+    num_features = 4
+    ensemble = pd.DataFrame(
+        np.random.randn(len(tickers), num_features),
+        index=tickers,
+        columns=[f"F_{i}" for i in range(num_features)],
     )
 
-    # Step 0: reward = 1.0, value = 1.0, termination = 0.0, truncation = 0.0
-    buf.add(
-        np.zeros((1, 4)),
-        torch.zeros((1, 2)),
-        torch.zeros(1),
-        np.array([1.0]),
-        torch.tensor([1.0]),
-        np.array([0.0]),
-        np.array([0.0]),
+    G = 8
+    action_dim = num_features + 4
+    actions = np.random.uniform(-1.0, 1.0, size=(G, action_dim))
+
+    dates = pd.date_range("2024-01-01", periods=H, freq="B")
+    forward_stocks = pd.DataFrame(
+        np.random.randn(H, len(tickers)) * 0.01,
+        index=dates,
+        columns=tickers,
     )
-    # Step 1: reward = 1.0, value = 1.0, termination = 0.0, TRUNCATION = 1.0
-    buf.add(
-        np.zeros((1, 4)),
-        torch.zeros((1, 2)),
-        torch.zeros(1),
-        np.array([1.0]),
-        torch.tensor([1.0]),
-        np.array([0.0]),
-        np.array([1.0]),
+    forward_bm = pd.Series([0.005] * H, index=dates)
+
+    result = oracle.evaluate_group(
+        ensemble=ensemble,
+        actions=actions,
+        forward_stock_rets=forward_stocks,
+        forward_bm_rets=forward_bm,
     )
 
-    next_val = torch.tensor([10.0])  # Estimated V(s_2)
-    next_term = torch.tensor([0.0])  # Truncated, NOT terminated
-
-    buf.compute_advantages(next_val, next_term)
-
-    # Advantage at step 1: delta = r_1 + gamma * V(s_2) - V(s_1) = 1.0 + 0.90*10.0 - 1.0 = 9.0
-    assert buf.advantages[1, 0].item() == pytest.approx(9.0), (
-        f"GAE BOOTSTRAP REGRESSION: Advantage was {buf.advantages[1, 0].item()} "
-        f"instead of 9.0. Bootstrapping was zeroed out!"
+    assert result.group_size == G
+    assert np.isclose(np.sum(result.advantages), 0.0, atol=1e-7), (
+        f"QUANT-GRPO ZERO-SUM VIOLATION: Tournament advantages sum to {np.sum(result.advantages)} "
+        f"instead of 0.0."
     )

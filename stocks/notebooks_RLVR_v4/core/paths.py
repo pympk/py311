@@ -1,21 +1,9 @@
 import sys
 from pathlib import Path
 
-parent_name = "notebooks_RLVR_v3"
-
-
-def find_notebooks_root(parent_name):
-    """Find notebooks_RLVR root from any location."""
-    current = Path(__file__).resolve()
-
-    for parent in [current] + list(current.parents):
-        if parent.name == parent_name:
-            return parent
-    raise RuntimeError(f"Could not find {parent_name} directory")
-
-
 # Base Directory Resolution
-NOTEBOOKS_RLVR_ROOT = find_notebooks_root(parent_name)
+# core/paths.py always resides at <NOTEBOOKS_RLVR_ROOT>/core/paths.py
+NOTEBOOKS_RLVR_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = NOTEBOOKS_RLVR_ROOT.parent
 
 # 1. Global Data Directories (stocks/data)

@@ -1,0 +1,509 @@
+{
+  "decision_date": "2026-09-25",
+  "execution_date": "2026-09-28",
+  "liquidate_sleeve_date": "2026-09-21",
+  "generation": 40,
+  "chunk_id": 4,
+  "portfolio_equity": 100000,
+  "holding_period": 5,
+  "benchmark": "SPY",
+  "total_target_dollars": 19999.95,
+  "total_allocated_dollars": 15931.899999999998,
+  "total_residual_cash": 4068.05,
+  "relative_trades_dir": "trades/gen40",
+  "orders_parquet": "production_orders_20260925.parquet",
+  "tos_basket_csv": "thinkorswim_basket_20260925.csv",
+  "orders": [
+    {
+      "Ticker": "SPY",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 9,
+      "Ref_Close_Price": 771.35,
+      "Target_Buy_Dollars": 7096.17,
+      "Allocated_Dollars": 6942.15,
+      "Residual_Cash": 154.02
+    },
+    {
+      "Ticker": "CVX",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 3,
+      "Ref_Close_Price": 204.45,
+      "Target_Buy_Dollars": 767.13,
+      "Allocated_Dollars": 613.35,
+      "Residual_Cash": 153.78
+    },
+    {
+      "Ticker": "CLF",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 33,
+      "Ref_Close_Price": 12.18,
+      "Target_Buy_Dollars": 412.22,
+      "Allocated_Dollars": 401.94,
+      "Residual_Cash": 10.28
+    },
+    {
+      "Ticker": "UNH",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 376.59,
+      "Target_Buy_Dollars": 392.9,
+      "Allocated_Dollars": 376.59,
+      "Residual_Cash": 16.31
+    },
+    {
+      "Ticker": "SW",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 8,
+      "Ref_Close_Price": 46.41,
+      "Target_Buy_Dollars": 392.9,
+      "Allocated_Dollars": 371.28,
+      "Residual_Cash": 21.62
+    },
+    {
+      "Ticker": "KWEB",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 15,
+      "Ref_Close_Price": 24.58,
+      "Target_Buy_Dollars": 392.9,
+      "Allocated_Dollars": 368.7,
+      "Residual_Cash": 24.2
+    },
+    {
+      "Ticker": "ARKK",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 4,
+      "Ref_Close_Price": 90.77,
+      "Target_Buy_Dollars": 412.22,
+      "Allocated_Dollars": 363.08,
+      "Residual_Cash": 49.14
+    },
+    {
+      "Ticker": "DVN",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 7,
+      "Ref_Close_Price": 47.05,
+      "Target_Buy_Dollars": 354.91,
+      "Allocated_Dollars": 329.35,
+      "Residual_Cash": 25.56
+    },
+    {
+      "Ticker": "NVT",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 164.41,
+      "Target_Buy_Dollars": 354.91,
+      "Allocated_Dollars": 328.82,
+      "Residual_Cash": 26.09
+    },
+    {
+      "Ticker": "MTCH",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 8,
+      "Ref_Close_Price": 40.55,
+      "Target_Buy_Dollars": 354.91,
+      "Allocated_Dollars": 324.4,
+      "Residual_Cash": 30.51
+    },
+    {
+      "Ticker": "TGT",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 157.45,
+      "Target_Buy_Dollars": 412.22,
+      "Allocated_Dollars": 314.9,
+      "Residual_Cash": 97.32
+    },
+    {
+      "Ticker": "HLT",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 313.96,
+      "Target_Buy_Dollars": 392.9,
+      "Allocated_Dollars": 313.96,
+      "Residual_Cash": 78.94
+    },
+    {
+      "Ticker": "GLW",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 156.74,
+      "Target_Buy_Dollars": 354.91,
+      "Allocated_Dollars": 313.48,
+      "Residual_Cash": 41.43
+    },
+    {
+      "Ticker": "WCN",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 155.56,
+      "Target_Buy_Dollars": 392.9,
+      "Allocated_Dollars": 311.12,
+      "Residual_Cash": 81.78
+    },
+    {
+      "Ticker": "UPRO",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 152.2,
+      "Target_Buy_Dollars": 412.22,
+      "Allocated_Dollars": 304.4,
+      "Residual_Cash": 107.82
+    },
+    {
+      "Ticker": "SPXL",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 291.28,
+      "Target_Buy_Dollars": 412.22,
+      "Allocated_Dollars": 291.28,
+      "Residual_Cash": 120.94
+    },
+    {
+      "Ticker": "SNX",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 263.03,
+      "Target_Buy_Dollars": 412.22,
+      "Allocated_Dollars": 263.03,
+      "Residual_Cash": 149.19
+    },
+    {
+      "Ticker": "OPEN",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 102,
+      "Ref_Close_Price": 2.57,
+      "Target_Buy_Dollars": 262.22,
+      "Allocated_Dollars": 262.14,
+      "Residual_Cash": 0.08
+    },
+    {
+      "Ticker": "AWK",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 130.91,
+      "Target_Buy_Dollars": 268.96,
+      "Allocated_Dollars": 261.82,
+      "Residual_Cash": 7.14
+    },
+    {
+      "Ticker": "CP",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 3,
+      "Ref_Close_Price": 86.91,
+      "Target_Buy_Dollars": 268.96,
+      "Allocated_Dollars": 260.73,
+      "Residual_Cash": 8.23
+    },
+    {
+      "Ticker": "KHC",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 11,
+      "Ref_Close_Price": 23.63,
+      "Target_Buy_Dollars": 268.96,
+      "Allocated_Dollars": 259.93,
+      "Residual_Cash": 9.03
+    },
+    {
+      "Ticker": "JAAA",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 5,
+      "Ref_Close_Price": 50.7,
+      "Target_Buy_Dollars": 268.96,
+      "Allocated_Dollars": 253.5,
+      "Residual_Cash": 15.46
+    },
+    {
+      "Ticker": "KRMN",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 7,
+      "Ref_Close_Price": 35.69,
+      "Target_Buy_Dollars": 262.22,
+      "Allocated_Dollars": 249.83,
+      "Residual_Cash": 12.39
+    },
+    {
+      "Ticker": "CIFR",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 14,
+      "Ref_Close_Price": 17.73,
+      "Target_Buy_Dollars": 262.22,
+      "Allocated_Dollars": 248.22,
+      "Residual_Cash": 14.0
+    },
+    {
+      "Ticker": "NBIS",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 237.33,
+      "Target_Buy_Dollars": 262.22,
+      "Allocated_Dollars": 237.33,
+      "Residual_Cash": 24.89
+    },
+    {
+      "Ticker": "MTZ",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 212.85,
+      "Target_Buy_Dollars": 262.22,
+      "Allocated_Dollars": 212.85,
+      "Residual_Cash": 49.37
+    },
+    {
+      "Ticker": "CRDO",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 210.97,
+      "Target_Buy_Dollars": 262.22,
+      "Allocated_Dollars": 210.97,
+      "Residual_Cash": 51.25
+    },
+    {
+      "Ticker": "VWO",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 3,
+      "Ref_Close_Price": 60.16,
+      "Target_Buy_Dollars": 190.61,
+      "Allocated_Dollars": 180.48,
+      "Residual_Cash": 10.13
+    },
+    {
+      "Ticker": "VEU",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 84.38,
+      "Target_Buy_Dollars": 190.61,
+      "Allocated_Dollars": 168.76,
+      "Residual_Cash": 21.85
+    },
+    {
+      "Ticker": "SCHF",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 6,
+      "Ref_Close_Price": 27.92,
+      "Target_Buy_Dollars": 190.61,
+      "Allocated_Dollars": 167.52,
+      "Residual_Cash": 23.09
+    },
+    {
+      "Ticker": "XLRE",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 4,
+      "Ref_Close_Price": 41.56,
+      "Target_Buy_Dollars": 190.61,
+      "Allocated_Dollars": 166.24,
+      "Residual_Cash": 24.37
+    },
+    {
+      "Ticker": "SOXL",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 151.45,
+      "Target_Buy_Dollars": 262.22,
+      "Allocated_Dollars": 151.45,
+      "Residual_Cash": 110.77
+    },
+    {
+      "Ticker": "IWR",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 108.3,
+      "Target_Buy_Dollars": 190.61,
+      "Allocated_Dollars": 108.3,
+      "Residual_Cash": 82.31
+    },
+    {
+      "Ticker": "ETN",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 439.98,
+      "Target_Buy_Dollars": 354.91,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 354.91
+    },
+    {
+      "Ticker": "ARGX",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 959.49,
+      "Target_Buy_Dollars": 354.91,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 354.91
+    },
+    {
+      "Ticker": "CLH",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 313.04,
+      "Target_Buy_Dollars": 190.61,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 190.61
+    },
+    {
+      "Ticker": "LIN",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 469.89,
+      "Target_Buy_Dollars": 392.9,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 392.9
+    },
+    {
+      "Ticker": "URI",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 1047.06,
+      "Target_Buy_Dollars": 661.86,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 661.86
+    },
+    {
+      "Ticker": "RGLD",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 252.49,
+      "Target_Buy_Dollars": 190.61,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 190.61
+    },
+    {
+      "Ticker": "ADI",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 393.6,
+      "Target_Buy_Dollars": 268.96,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 268.96
+    }
+  ],
+  "seed_breakdown": {
+    "42": {
+      "w_active": 0.865659260749817,
+      "w_bm": 0.13434073925018297,
+      "tickers": [
+        "CVX",
+        "UPRO",
+        "ARKK",
+        "SNX",
+        "TGT",
+        "CLF",
+        "SPXL"
+      ],
+      "stock_dollars": 412.218695595151,
+      "benchmark_dollars": 447.8024641672766
+    },
+    "101": {
+      "w_active": 0.5506719261407853,
+      "w_bm": 0.4493280738592147,
+      "tickers": [
+        "MTZ",
+        "SOXL",
+        "NBIS",
+        "KRMN",
+        "OPEN",
+        "CRDO",
+        "CIFR"
+      ],
+      "stock_dollars": 262.2247267337073,
+      "benchmark_dollars": 1497.7602461973825
+    },
+    "777": {
+      "w_active": 0.8250896215438843,
+      "w_bm": 0.17491037845611568,
+      "tickers": [
+        "KWEB",
+        "WCN",
+        "SW",
+        "URI",
+        "LIN",
+        "HLT",
+        "UNH"
+      ],
+      "stock_dollars": 392.8998197828021,
+      "benchmark_dollars": 583.034594853719
+    },
+    "26": {
+      "w_active": 0.48412953615188603,
+      "w_bm": 0.515870463848114,
+      "tickers": [
+        "JAAA",
+        "AWK",
+        "KHC",
+        "CP",
+        "ADI",
+        "URI"
+      ],
+      "stock_dollars": 268.9608534177145,
+      "benchmark_dollars": 1719.5682128270466
+    },
+    "115": {
+      "w_active": 0.7453180313110352,
+      "w_bm": 0.25468196868896475,
+      "tickers": [
+        "DVN",
+        "MTCH",
+        "CVX",
+        "ETN",
+        "NVT",
+        "ARGX",
+        "GLW"
+      ],
+      "stock_dollars": 354.9133482433502,
+      "benchmark_dollars": 848.9398956298826
+    },
+    "655": {
+      "w_active": 0.40028171539306645,
+      "w_bm": 0.5997182846069335,
+      "tickers": [
+        "XLRE",
+        "CLH",
+        "IWR",
+        "VEU",
+        "VWO",
+        "RGLD",
+        "SCHF"
+      ],
+      "stock_dollars": 190.61034066336498,
+      "benchmark_dollars": 1999.0609486897786
+    }
+  }
+}

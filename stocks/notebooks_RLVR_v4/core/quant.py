@@ -527,6 +527,66 @@ class QuantUtils:
         return 0.0
 
     @staticmethod
+    def calculate_linear_hinge_penalty(
+        beta: float,
+        corridor_low: float = 0.90,
+        corridor_high: float = 1.25,
+        penalty_lambda: float = 0.020,
+    ) -> float:
+        """[BARRIER PENALTY KERNEL] Exact L1 Two-Sided Linear-Hinge Factor Barrier.
+
+        P(beta) = lambda * max(0, beta - corridor_high) + lambda * max(0, corridor_low - beta)
+        """
+        if not np.isfinite(beta):
+            return 0.0
+        overshoot = max(0.0, float(beta) - float(corridor_high))
+        undershoot = max(0.0, float(corridor_low) - float(beta))
+        return float(penalty_lambda * (overshoot + undershoot))
+
+    @staticmethod
+    def calculate_quadratic_hinge_penalty(
+        beta: float,
+        corridor_low: float = 0.90,
+        corridor_high: float = 1.25,
+        penalty_lambda: float = 0.0030,
+    ) -> float:
+        """[BARRIER PENALTY KERNEL] Exact L2 Two-Sided Quadratic-Hinge Factor Barrier.
+
+        P(beta) = lambda * (max(0, beta - corridor_high)^2 + max(0, corridor_low - beta)^2)
+        Zero marginal slope at corridor edges; escalates super-linearly in extreme beta tails.
+        """
+        if not np.isfinite(beta):
+            return 0.0
+        overshoot = max(0.0, float(beta) - float(corridor_high))
+        undershoot = max(0.0, float(corridor_low) - float(beta))
+        return float(penalty_lambda * ((overshoot**2) + (undershoot**2)))
+
+    @staticmethod
+    def calculate_beta_corridor_penalty(
+        beta: float,
+        corridor_low: float = 0.90,
+        corridor_high: float = 1.25,
+        penalty_lambda: float = 0.0005,
+        penalty_power: float = 1.0,
+    ) -> float:
+        """[SINGLE SOURCE OF TRUTH] Dispatches L1 linear or L2 quadratic corridor hinge penalty."""
+        if penalty_lambda <= 0.0 or not np.isfinite(beta):
+            return 0.0
+        if abs(float(penalty_power) - 2.0) < 1e-6:
+            return QuantUtils.calculate_quadratic_hinge_penalty(
+                beta=beta,
+                corridor_low=corridor_low,
+                corridor_high=corridor_high,
+                penalty_lambda=penalty_lambda,
+            )
+        return QuantUtils.calculate_linear_hinge_penalty(
+            beta=beta,
+            corridor_low=corridor_low,
+            corridor_high=corridor_high,
+            penalty_lambda=penalty_lambda,
+        )
+
+    @staticmethod
     def step_compounding_curves(
         prev_portfolio_equity: float,
         prev_benchmark_equity: float,
@@ -620,6 +680,177 @@ class QuantUtils:
         else:
             # Steep linear penalty for lagging the benchmark
             return float(excess_return * (1.0 / ir_floor))
+
+    @staticmethod
+    def build_rolling_beta_matrix(
+        df_close: pd.DataFrame,
+        benchmark: str = "SPY",
+        window: int = 41,
+        min_beta: float = 0.20,
+        max_beta: float = 2.50,
+    ) -> pd.DataFrame:
+        """[ALPHA REWARD KERNEL] Precomputes rolling historical stock beta matrix against benchmark.
+
+        Formula: Beta_{i, T} = Cov(r_i, r_bm)_{T-window+1..T} /
+        Var(r_bm)_{T-window+1..T} Clamped strictly to [min_beta, max_beta].
+
+        Zero Lookahead Contract:
+        Uses backward simple returns (df_close.pct_change(1)). Row T contains beta computed
+        strictly from historical returns realized up to and including market close T.
+        """
+        if isinstance(df_close.index, pd.MultiIndex):
+            # Target asset level (level=-1) to guarantee DatetimeIndex remains along axis 0 (rows)
+            unstacked = df_close.unstack(level=-1).sort_index()
+            assert isinstance(
+                unstacked, pd.DataFrame
+            ), "Expected DataFrame after unstacking MultiIndex"
+            df_close = unstacked
+
+        if benchmark not in df_close.columns:
+            raise KeyError(
+                f"Dynamic benchmark '{benchmark}' not found in df_close columns."
+            )
+
+        # 1. Backward 1-day simple returns (NO shift): Row T represents (P_T - P_{T-1}) / P_{T-1}
+        hist_rets = df_close.pct_change(1, fill_method=None)
+        bm_rets = hist_rets[benchmark]
+
+        # 2. Rolling covariance and benchmark variance
+        min_periods = max(5, window // 2)
+        cov = hist_rets.rolling(window=window, min_periods=min_periods).cov(bm_rets)
+        var = bm_rets.rolling(window=window, min_periods=min_periods).var()
+
+        # 3. Cov / Var with zero-variance protection
+        var_safe = var.replace(0.0, np.nan)
+        beta_df = cov.div(var_safe, axis=0)
+
+        # 4. Fill uninitialized / NaN entries with neutral 1.0
+        beta_df = beta_df.fillna(1.0)
+
+        # 5. Clamp stock betas strictly to [min_beta, max_beta]
+        beta_df = beta_df.clip(lower=min_beta, upper=max_beta)
+
+        # 6. Benchmark self-beta is strictly 1.0 by definition
+        beta_df[benchmark] = 1.0
+
+        if "CASH" in beta_df.columns:
+            beta_df["CASH"] = 0.0
+
+        beta_df.attrs["window"] = window
+        beta_df.attrs["benchmark"] = benchmark
+        beta_df.attrs["min_beta"] = min_beta
+        beta_df.attrs["max_beta"] = max_beta
+        beta_df.attrs["is_backward_looking"] = True
+
+        return beta_df
+
+    @staticmethod
+    def standardize_and_orthogonalize_factors(
+        values: np.ndarray,
+        stock_betas: Optional[np.ndarray] = None,
+        ortho_mode: str = "none",
+        z_clip: float = 4.0,
+    ) -> np.ndarray:
+        """Cross-sectionally Z-scores factors and optionally orthogonalizes against stock beta.
+
+        Modes:
+          - "none": Standard Z-score + clip [-z_clip, z_clip].
+          - "linear": Residualizes each factor column against standardized beta_T,
+                      then re-standardizes and clips [-z_clip, z_clip].
+          - "log": Residualizes each factor column against standardized log(beta_T),
+                   then re-standardizes and clips [-z_clip, z_clip].
+        """
+        vals = np.nan_to_num(np.asarray(values, dtype=np.float64), nan=0.0)
+        if vals.shape[0] == 0:
+            return vals
+
+        mu = np.mean(vals, axis=0, keepdims=True)
+        sigma = np.std(vals, axis=0, keepdims=True)
+        z = np.clip((vals - mu) / np.maximum(sigma, 1e-8), -z_clip, z_clip)
+
+        mode = str(ortho_mode).strip().lower()
+        if mode == "none" or stock_betas is None or vals.shape[0] < 3:
+            return z
+
+        bv = np.asarray(stock_betas, dtype=np.float64)
+        if bv.shape[0] != vals.shape[0]:
+            raise ValueError(
+                f"stock_betas length {bv.shape[0]} does not match universe size {vals.shape[0]}."
+            )
+        bv = np.where(np.isfinite(bv), bv, 1.0)
+
+        if mode == "log":
+            bv = np.log(np.maximum(bv, 1e-4))
+        elif mode != "linear":
+            raise ValueError(
+                f"Unsupported factor_beta_ortho_mode '{ortho_mode}'. Expected 'none', 'linear', or 'log'."
+            )
+
+        b_std = float(np.std(bv))
+        if b_std <= 1e-8:
+            return z
+
+        b_z = (bv - float(np.mean(bv))) / b_std
+        denom = float(np.dot(b_z, b_z))
+        if denom <= 1e-12:
+            return z
+
+        proj = np.outer(b_z, (b_z @ z) / denom)
+        z_perp = z - proj
+
+        mu_p = np.mean(z_perp, axis=0, keepdims=True)
+        sig_p = np.std(z_perp, axis=0, keepdims=True)
+        return np.clip((z_perp - mu_p) / np.maximum(sig_p, 1e-8), -z_clip, z_clip)
+
+    @staticmethod
+    def calculate_beta_budgeted_weights(
+        basket_beta: float,
+        equity_exposure: float,
+        active_tilt: float,
+        corridor_low: float = 0.90,
+        corridor_high: float = 1.25,
+        min_active_tilt: float = 0.20,
+        enable_budget: bool = True,
+    ) -> Tuple[float, float, float, float]:
+        """[STRUCTURAL BETA BUDGET KERNEL] Computes beta-budgeted tri-asset weights.
+
+        Caps active stock weight w_active so portfolio beta stays within
+        [corridor_low, corridor_high] whenever feasible above min_active_tilt:
+          - basket_beta > corridor_high:
+              w_active_max = max(min_active_tilt, (corridor_high - 1.0) / (basket_beta - 1.0))
+          - basket_beta < corridor_low:
+              w_active_max = max(min_active_tilt, (1.0 - corridor_low) / (1.0 - basket_beta))
+          - otherwise:
+              w_active_max = 1.0
+
+        Returns:
+          (w_active, w_benchmark, w_cash, w_active_max)
+        """
+        eq_exp = (
+            float(np.clip(equity_exposure, 0.0, 1.0))
+            if np.isfinite(equity_exposure)
+            else 0.0
+        )
+        act_tilt = (
+            float(np.clip(active_tilt, 0.0, 1.0)) if np.isfinite(active_tilt) else 0.0
+        )
+        min_tilt = float(np.clip(min_active_tilt, 0.0, 1.0))
+
+        if not enable_budget or not np.isfinite(basket_beta):
+            w_active_max = 1.0
+        elif basket_beta > corridor_high and (basket_beta - 1.0) > 1e-8:
+            w_active_max = max(min_tilt, (corridor_high - 1.0) / (basket_beta - 1.0))
+            w_active_max = min(1.0, w_active_max)
+        elif basket_beta < corridor_low and (1.0 - basket_beta) > 1e-8:
+            w_active_max = max(min_tilt, (1.0 - corridor_low) / (1.0 - basket_beta))
+            w_active_max = min(1.0, w_active_max)
+        else:
+            w_active_max = 1.0
+
+        w_active = float(min(eq_exp * act_tilt, w_active_max))
+        w_benchmark = float(max(0.0, eq_exp - w_active))
+        w_cash = float(max(0.0, 1.0 - (w_active + w_benchmark)))
+        return w_active, w_benchmark, w_cash, float(w_active_max)
 
 
 class TickerEngine:

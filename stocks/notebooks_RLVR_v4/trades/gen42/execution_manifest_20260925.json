@@ -1,0 +1,500 @@
+{
+  "decision_date": "2026-09-25",
+  "execution_date": "2026-09-28",
+  "liquidate_sleeve_date": "2026-09-21",
+  "generation": 42,
+  "chunk_id": 4,
+  "portfolio_equity": 100000,
+  "holding_period": 5,
+  "benchmark": "SPY",
+  "total_target_dollars": 20000.019999999993,
+  "total_allocated_dollars": 16431.23,
+  "total_residual_cash": 3568.7799999999997,
+  "relative_trades_dir": "trades/gen42",
+  "orders_parquet": "production_orders_20260925.parquet",
+  "tos_basket_csv": "thinkorswim_basket_20260925.csv",
+  "orders": [
+    {
+      "Ticker": "SPY",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 7,
+      "Ref_Close_Price": 771.35,
+      "Target_Buy_Dollars": 5507.47,
+      "Allocated_Dollars": 5399.45,
+      "Residual_Cash": 108.02
+    },
+    {
+      "Ticker": "SOXL",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 4,
+      "Ref_Close_Price": 151.45,
+      "Target_Buy_Dollars": 669.21,
+      "Allocated_Dollars": 605.8,
+      "Residual_Cash": 63.41
+    },
+    {
+      "Ticker": "OKTA",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 3,
+      "Ref_Close_Price": 195.19,
+      "Target_Buy_Dollars": 686.07,
+      "Allocated_Dollars": 585.57,
+      "Residual_Cash": 100.5
+    },
+    {
+      "Ticker": "DELL",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 562.89,
+      "Target_Buy_Dollars": 669.21,
+      "Allocated_Dollars": 562.89,
+      "Residual_Cash": 106.32
+    },
+    {
+      "Ticker": "NBIS",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 237.33,
+      "Target_Buy_Dollars": 669.21,
+      "Allocated_Dollars": 474.66,
+      "Residual_Cash": 194.55
+    },
+    {
+      "Ticker": "CVX",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 204.45,
+      "Target_Buy_Dollars": 434.78,
+      "Allocated_Dollars": 408.9,
+      "Residual_Cash": 25.88
+    },
+    {
+      "Ticker": "MRNA",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 198.88,
+      "Target_Buy_Dollars": 417.93,
+      "Allocated_Dollars": 397.76,
+      "Residual_Cash": 20.17
+    },
+    {
+      "Ticker": "OPEN",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 149,
+      "Ref_Close_Price": 2.57,
+      "Target_Buy_Dollars": 382.96,
+      "Allocated_Dollars": 382.93,
+      "Residual_Cash": 0.03
+    },
+    {
+      "Ticker": "PM",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 190.48,
+      "Target_Buy_Dollars": 434.78,
+      "Allocated_Dollars": 380.96,
+      "Residual_Cash": 53.82
+    },
+    {
+      "Ticker": "CIFR",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 21,
+      "Ref_Close_Price": 17.73,
+      "Target_Buy_Dollars": 382.96,
+      "Allocated_Dollars": 372.33,
+      "Residual_Cash": 10.63
+    },
+    {
+      "Ticker": "UNM",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 4,
+      "Ref_Close_Price": 92.09,
+      "Target_Buy_Dollars": 434.78,
+      "Allocated_Dollars": 368.36,
+      "Residual_Cash": 66.42
+    },
+    {
+      "Ticker": "TRV",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 363.04,
+      "Target_Buy_Dollars": 434.78,
+      "Allocated_Dollars": 363.04,
+      "Residual_Cash": 71.74
+    },
+    {
+      "Ticker": "KRMN",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 10,
+      "Ref_Close_Price": 35.69,
+      "Target_Buy_Dollars": 382.96,
+      "Allocated_Dollars": 356.9,
+      "Residual_Cash": 26.06
+    },
+    {
+      "Ticker": "IONS",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 8,
+      "Ref_Close_Price": 44.5,
+      "Target_Buy_Dollars": 382.96,
+      "Allocated_Dollars": 356.0,
+      "Residual_Cash": 26.96
+    },
+    {
+      "Ticker": "LYFT",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 23,
+      "Ref_Close_Price": 14.87,
+      "Target_Buy_Dollars": 351.86,
+      "Allocated_Dollars": 341.89,
+      "Residual_Cash": 9.96
+    },
+    {
+      "Ticker": "XLI",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 170.43,
+      "Target_Buy_Dollars": 351.86,
+      "Allocated_Dollars": 340.86,
+      "Residual_Cash": 11.0
+    },
+    {
+      "Ticker": "SBAC",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 166.15,
+      "Target_Buy_Dollars": 351.86,
+      "Allocated_Dollars": 332.3,
+      "Residual_Cash": 19.56
+    },
+    {
+      "Ticker": "OTIS",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 5,
+      "Ref_Close_Price": 65.94,
+      "Target_Buy_Dollars": 351.86,
+      "Allocated_Dollars": 329.7,
+      "Residual_Cash": 22.16
+    },
+    {
+      "Ticker": "VCIT",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 4,
+      "Ref_Close_Price": 78.84,
+      "Target_Buy_Dollars": 351.86,
+      "Allocated_Dollars": 315.36,
+      "Residual_Cash": 36.5
+    },
+    {
+      "Ticker": "LQD",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 3,
+      "Ref_Close_Price": 103.21,
+      "Target_Buy_Dollars": 351.86,
+      "Allocated_Dollars": 309.63,
+      "Residual_Cash": 42.23
+    },
+    {
+      "Ticker": "SPMO",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 152.92,
+      "Target_Buy_Dollars": 434.78,
+      "Allocated_Dollars": 305.84,
+      "Residual_Cash": 128.94
+    },
+    {
+      "Ticker": "PG",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 146.23,
+      "Target_Buy_Dollars": 434.78,
+      "Allocated_Dollars": 292.46,
+      "Residual_Cash": 142.32
+    },
+    {
+      "Ticker": "DKS",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 136.43,
+      "Target_Buy_Dollars": 382.96,
+      "Allocated_Dollars": 272.86,
+      "Residual_Cash": 110.1
+    },
+    {
+      "Ticker": "RGTI",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 15,
+      "Ref_Close_Price": 16.66,
+      "Target_Buy_Dollars": 254.85,
+      "Allocated_Dollars": 249.9,
+      "Residual_Cash": 4.95
+    },
+    {
+      "Ticker": "Q",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 2,
+      "Ref_Close_Price": 124.69,
+      "Target_Buy_Dollars": 351.86,
+      "Allocated_Dollars": 249.38,
+      "Residual_Cash": 102.48
+    },
+    {
+      "Ticker": "TCOM",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 6,
+      "Ref_Close_Price": 39.43,
+      "Target_Buy_Dollars": 254.85,
+      "Allocated_Dollars": 236.58,
+      "Residual_Cash": 18.27
+    },
+    {
+      "Ticker": "FND",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 5,
+      "Ref_Close_Price": 47.06,
+      "Target_Buy_Dollars": 254.85,
+      "Allocated_Dollars": 235.3,
+      "Residual_Cash": 19.55
+    },
+    {
+      "Ticker": "BUD",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 3,
+      "Ref_Close_Price": 78.0,
+      "Target_Buy_Dollars": 254.85,
+      "Allocated_Dollars": 234.0,
+      "Residual_Cash": 20.85
+    },
+    {
+      "Ticker": "NVO",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 6,
+      "Ref_Close_Price": 38.8,
+      "Target_Buy_Dollars": 254.85,
+      "Allocated_Dollars": 232.8,
+      "Residual_Cash": 22.05
+    },
+    {
+      "Ticker": "MTZ",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 212.85,
+      "Target_Buy_Dollars": 382.96,
+      "Allocated_Dollars": 212.85,
+      "Residual_Cash": 170.11
+    },
+    {
+      "Ticker": "CRDO",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 210.97,
+      "Target_Buy_Dollars": 382.96,
+      "Allocated_Dollars": 210.97,
+      "Residual_Cash": 171.99
+    },
+    {
+      "Ticker": "WM",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 206.83,
+      "Target_Buy_Dollars": 254.85,
+      "Allocated_Dollars": 206.83,
+      "Residual_Cash": 48.02
+    },
+    {
+      "Ticker": "TEAM",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 187.74,
+      "Target_Buy_Dollars": 251.28,
+      "Allocated_Dollars": 187.74,
+      "Residual_Cash": 63.54
+    },
+    {
+      "Ticker": "SMTC",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 182.3,
+      "Target_Buy_Dollars": 251.28,
+      "Allocated_Dollars": 182.3,
+      "Residual_Cash": 68.98
+    },
+    {
+      "Ticker": "PODD",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 1,
+      "Ref_Close_Price": 136.13,
+      "Target_Buy_Dollars": 254.85,
+      "Allocated_Dollars": 136.13,
+      "Residual_Cash": 118.72
+    },
+    {
+      "Ticker": "LITE",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 941.65,
+      "Target_Buy_Dollars": 417.93,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 417.93
+    },
+    {
+      "Ticker": "AZO",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 2872.16,
+      "Target_Buy_Dollars": 254.85,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 254.85
+    },
+    {
+      "Ticker": "BE",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 288.7,
+      "Target_Buy_Dollars": 251.28,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 251.28
+    },
+    {
+      "Ticker": "SNDK",
+      "Action": "BUY",
+      "Order_Type": "MOC",
+      "Shares": 0,
+      "Ref_Close_Price": 1777.8,
+      "Target_Buy_Dollars": 417.93,
+      "Allocated_Dollars": 0.0,
+      "Residual_Cash": 417.93
+    }
+  ],
+  "seed_breakdown": {
+    "42": {
+      "w_active": 0.9130463838577272,
+      "w_bm": 0.08695361614227282,
+      "tickers": [
+        "PM",
+        "CVX",
+        "TRV",
+        "PG",
+        "SPMO",
+        "OKTA",
+        "UNM"
+      ],
+      "stock_dollars": 434.78399231320344,
+      "benchmark_dollars": 289.8453871409094
+    },
+    "101": {
+      "w_active": 0.8042070865631104,
+      "w_bm": 0.19579291343688965,
+      "tickers": [
+        "DKS",
+        "CRDO",
+        "MTZ",
+        "IONS",
+        "KRMN",
+        "OPEN",
+        "CIFR"
+      ],
+      "stock_dollars": 382.955755506243,
+      "benchmark_dollars": 652.6430447896322
+    },
+    "777": {
+      "w_active": 0.7522694945335389,
+      "w_bm": 0.24773050546646114,
+      "tickers": [
+        "DELL",
+        "LITE",
+        "NBIS",
+        "SOXL",
+        "SNDK",
+        "MRNA"
+      ],
+      "stock_dollars": 417.92749696307715,
+      "benchmark_dollars": 825.7683515548705
+    },
+    "26": {
+      "w_active": 0.527698302268982,
+      "w_bm": 0.47230169773101804,
+      "tickers": [
+        "TEAM",
+        "SOXL",
+        "DELL",
+        "OKTA",
+        "BE",
+        "NBIS",
+        "SMTC"
+      ],
+      "stock_dollars": 251.28490584237238,
+      "benchmark_dollars": 1574.3389924367268
+    },
+    "115": {
+      "w_active": 0.6116339132189751,
+      "w_bm": 0.3883660867810249,
+      "tickers": [
+        "PODD",
+        "AZO",
+        "NVO",
+        "RGTI",
+        "WM",
+        "TCOM",
+        "BUD",
+        "FND"
+      ],
+      "stock_dollars": 254.84746384123963,
+      "benchmark_dollars": 1294.5536226034164
+    },
+    "655": {
+      "w_active": 0.7389041423797609,
+      "w_bm": 0.2610958576202391,
+      "tickers": [
+        "OTIS",
+        "SBAC",
+        "LYFT",
+        "Q",
+        "XLI",
+        "LQD",
+        "VCIT"
+      ],
+      "stock_dollars": 351.8591154189338,
+      "benchmark_dollars": 870.3195254007971
+    }
+  }
+}
